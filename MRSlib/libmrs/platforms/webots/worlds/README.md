@@ -81,3 +81,27 @@ no Mavic flipped. What made it work (spec 18): the sling Mavic descends at 1 m/s
 outer-loop gains (§9.3); a pickup gives up 2.2 m above the ground and the hook does not catch
 while rising (§9.1); a robot left holding a package whose unit was lost carries it on under its
 own task (§7.5); an idle robot over a pile flies out before it frees the zone (§4.2).
+
+## mavic_totem_drift.wbt, mavic_totem_outage.wbt (totem missions, spec 19 §8.4)
+
+One Mavic flies the research note's worked example (200 m at 20 m, three mapped landmarks) as a
+totem-relative task. Two power poles and a mast stand at their overlay positions; the Mavic has an
+Altimeter and a downward Camera "totem camera" with Recognition, read as the totem sensor
+(`totem.webots`, port mode `totem`). In `_drift` the GNSS drifts 0.08 m/s east and north (5.6 m
+after 50 s); in `_outage` it has no fix from 22 s on, and the Mavic flies on the totems and the
+barometer. The files are generated:
+
+```
+mrs_totem all mission_worked.plan world_worked.geojson --header header.mrs \
+    --sensor sensors/camera_down.json --out-dir out --name totem_worked     # experiments/totem
+python3 make_totem_world.py totem_worked.totems.json totem_mission.mrs totem_worked.mrsl \
+    totem_worked.totems.csv mavic_totem_drift.wbt --gps-drift 0.08,0.08
+python3 make_totem_world.py totem_worked.totems.json totem_mission.mrs totem_worked.mrsl \
+    totem_worked.totems.csv mavic_totem_outage.wbt --gps-outage 22,1000
+```
+
+Other scenarios: `--move t2:1,2` (a map error: the pole stands 2.24 m from its map position),
+`--lookalike power_pole,94,-30`, `--ids` (the camera reports ids), `--gps-bias E,N`. Each world
+gets its port map `<world>_ports.mrsp` with the GNSS faults. Run it as the team world; `mrs_uav`
+prints the pose source and the totem counts every 5 s, and the issuer writes
+`<world>_results.csv` and the track. Without GNSS faults the totem task flies the same as on GNSS.

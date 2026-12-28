@@ -1,0 +1,102 @@
+{
+  "type": "FeatureCollection",
+  "mrs_reference": {
+    "lat0": 56.9496,
+    "lon0": 24.1052,
+    "alt0": 10
+  },
+  "warnings": [
+    "t3: last verified 2025-06-01, more than 365 days ago"
+  ],
+  "features": [
+    {
+      "type": "Feature",
+      "id": "t1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.105364327, 56.949779599, 0]
+      },
+      "properties": {
+        "id": "t1",
+        "mrs_id": "t1",
+        "source_id": "T1",
+        "type": "power_pole",
+        "height_datum": "ref",
+        "enu": [9.999974638568522, 20.000003697382297, 0],
+        "position_sigma": {
+          "h": 0.5,
+          "v": 0.5
+        },
+        "reference_point": "base_centre",
+        "shape_model": {"diameter_m": 0.3, "file": "models/pole_10m.stl", "height_m": 10, "symmetry": "axial"},
+        "detectable_by": {
+          "camera": {
+            "range_m": 120
+          }
+        },
+        "last_verified": "2026-09-17",
+        "nearest_same_type": 94.33981459459423,
+        "stale": false
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "t2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.106678929, 56.949330593, 0]
+      },
+      "properties": {
+        "id": "t2",
+        "mrs_id": "t2",
+        "source_id": "T2",
+        "type": "power_pole",
+        "height_datum": "ref",
+        "enu": [90.0000015730861, -29.99995938479284, 0],
+        "position_sigma": {
+          "h": 0.5,
+          "v": 0.5
+        },
+        "reference_point": "base_centre",
+        "shape_model": {"diameter_m": 0.3, "file": "models/pole_10m.stl", "height_m": 10, "symmetry": "axial"},
+        "detectable_by": {
+          "camera": {
+            "range_m": 120
+          }
+        },
+        "last_verified": "2026-09-17",
+        "nearest_same_type": 94.33981459459423,
+        "stale": false
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "t3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.108157897, 56.949824464, 0]
+      },
+      "properties": {
+        "id": "t3",
+        "mrs_id": "t3",
+        "source_id": "T3",
+        "type": "mast",
+        "height_datum": "ref",
+        "enu": [179.99999661253074, 25.00001440590721, 0],
+        "position_sigma": {
+          "h": 1,
+          "v": 1
+        },
+        "reference_point": "base_centre",
+        "shape_model": {"file": "models/mast_30m.stl", "height_m": 30, "symmetry": "axial"},
+        "detectable_by": {
+          "camera": {
+            "range_m": 200
+          }
+        },
+        "last_verified": "2025-06-01",
+        "stale": true
+      }
+    }
+  ]
+}

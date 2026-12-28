@@ -15,6 +15,7 @@ Parts:
 | `mrs_totem`, the generator CLI | `MRSlib/libmrs/tools/mrs_totem/` | §2–5 |
 | `V_LMK` view, `TotemProcessor`, the robot-side overlay | `core` (worldview) | §6 |
 | QuadSim totem sensor, barometer, GNSS faults | `sim` | §8 |
+| Webots totem camera, GNSS faults, totem worlds | `platforms/webots` | §8.4 |
 | `mrs_totem_sim`, the flight harness | `tools/mrs_totem/` | §8.3 |
 
 JB approved D1 (view and processor), D2 (robot-side overlay file), D5 (simulated sensor, QuadSim first) and D6 (GNSS fault scenarios) on 2026-12-28. D3 (track following) and D4 (per-task fallback) are not built (§11).
@@ -148,6 +149,13 @@ Device `totem.sim` (`D_S`, port `totem`, address `"totem sensor"`). At `rate_hz`
 
 `mrs_totem_sim <task.mrsl> <curve.json> <totems.json> --header H.mrs` runs it from files. Options: `--world` (the true totems), `--map` (the robot's CSV), `--range`, `--noise-range`, `--noise-dir`, `--rate`, `--latency`, `--ids`, `--gps-bias X,Y`, `--gps-drift VX,VY`, `--gps-outage T0,T1`, `--barometer`, `--blind T0,T1` (no observations), `--time-limit`, `--track FILE.csv`. It prints the metrics as JSON, and exits 0 when the task was done and 4 when it was not.
 
+### 8.4 Webots
+
+* **Totem camera.** A Webots `Camera` with a `Recognition` node, on a port with `mode totem`, is the totem sensor (`totem.webots`, the same `TotemSensor`): every recognized object whose `model` is `<type>` or `<type>:<id>` becomes a `V_LMK` line. The direction is turned into ENU with the inertial unit and the mount's `tilt` (rad about the body's y axis; 1.5708 looks straight down). The camera frame is x forward, y left, z up. Recognition is exact, so `noise_range_m` and `noise_dir` add uniform noise; `report_id 0` drops the id.
+* **GNSS faults.** The `gps` port takes `bias_e`, `bias_n` (m), `drift_e`, `drift_n` (m/s) and `outage_start`, `outage_end` (s).
+* **Robot files.** `mavic_totem_webots.mrsd` and `.mrsp` (spec examples): the Mavic with a barometer and the totem camera. `mrs_uav --totems overlay.csv` loads the robot-side overlay.
+* **Worlds.** `platforms/webots/worlds/make_totem_world.py` writes a world from the overlay, the header, the timeline and the robot's CSV: the totems as Solids at their positions (optionally moved, or with lookalikes), the Mavic with an Altimeter and a downward recognition camera (64 × 64 px, field of view 2.7 rad), the issuer, and a port map with the scenario's GNSS faults. `mavic_totem_drift.wbt` and `mavic_totem_outage.wbt` are the worked example with drift and with an outage. They have been checked in QuadSim with the same robot files (§9), not yet in Webots.
+
 ## 9. Tests
 
 `tests/totem/test_totem.cpp` holds the tool's unit tests: the worked example (breakpoints, offsets), the round trip, coverage after removing a totem, ambiguity, view, type, overlap, refusal, the task structure, QGC heights, GeoJSON datums, shapefiles and overlay ids and staleness.
@@ -166,6 +174,7 @@ Device `totem.sim` (`D_S`, port `totem`, address `"totem sensor"`). At `rate_hz`
 | Another sensor: ids, 5 Hz, 0.3 s latency, 100 m | 0.13 m |
 | GNSS lost from 22 s, with barometer | done on totems; 0.57 m (the largest value is from the GNSS part); 56 s instead of 43 s; the along-track estimate runs up to 3 m ahead, since the filter does not model drag |
 | GNSS lost from 22 s, no barometer | the FCU loses its state (no height source) and the robot lands |
+| The Webots robot files (`mavic_totem_webots`: camera totem sensor at 5 Hz, 0.3° noise, barometer), GNSS lost from 22 s | done; 0.08 m |
 
 ## 10. Differences from the research notes (for JB's review)
 
@@ -188,5 +197,4 @@ Device `totem.sim` (`D_S`, port `totem`, address `"totem sensor"`). At `rate_hz`
 
 * D3: registry functions for cross-track following with a speed (`totem_track_x`, `_y`), which would also enforce C11 and give the research note's map-error result.
 * D4: a per-task fallback on totem loss (hold, return, land).
-* A Webots totem world and a Webots totem sensor (camera `Recognition`, model name = type).
 * Bearing-only observations (range −1).

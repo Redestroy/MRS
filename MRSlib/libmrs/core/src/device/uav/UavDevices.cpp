@@ -467,6 +467,7 @@ namespace MRS {
 				r.Register<Compass>("compass.webots", {{"device", StrValue("compass")}});
 				r.Register<Ranging>("ranging.webots", {{"device", StrValue("ranging")}});
 				r.Register<TotemSensor>("totem.sim", {{"device", StrValue("totem sensor")}});
+				r.Register<TotemSensor>("totem.webots", {{"device", StrValue("totem camera")}});
 				r.Register<Barometer>("baro.webots", {{"device", StrValue("altimeter")}});
 				r.Register<LedArray>("led.webots", {{"device", StrValue("front left led")}, {"device", StrValue("front right led")}});
 				r.Register<Battery>("battery.webots", {{"device", StrValue("battery")}, {"voltage", NumValue(11.55)}});

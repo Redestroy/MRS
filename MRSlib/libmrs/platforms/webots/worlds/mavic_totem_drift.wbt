@@ -1,0 +1,184 @@
+#VRML_SIM R2025a utf8
+# A totem world (spec 19 §8.4), written by make_totem_world.py from totem_worked.totems.json.
+# Mapped landmarks stand at their overlay positions (or moved, for a map error); a Mavic with a
+# downward recognition camera flies the totem task of totem_worked.mrsl. See README.md.
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/Floor.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/robots/dji/mavic/protos/Mavic2Pro.proto"
+
+WorldInfo {
+  info [
+    "MRS totem mission: a Mavic flies a GNSS mission relative to mapped landmarks"
+  ]
+  title "mavic_totem_drift"
+  basicTimeStep 8
+  defaultDamping Damping {
+    linear 0.5
+    angular 0.5
+  }
+  gpsCoordinateSystem "WGS84"
+  gpsReference 56.9496 24.1052 10
+}
+Viewpoint {
+  orientation -0.3 0.3 0.9 1.7
+  position 0 -60 45
+  follow "r1"
+}
+TexturedBackground {
+}
+TexturedBackgroundLight {
+}
+
+Floor {
+  translation 90.0 -2.5 0
+  size 460 460
+  tileSize 4 4
+}
+
+Solid {
+  translation 10.000 20.000 0.000
+  name "totem t1"
+  model "power_pole:t1"
+  recognitionColors [
+    0.55 0.45 0.35
+  ]
+  children [
+    Pose {
+      translation 0 0 5.000
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.55 0.45 0.35
+            roughness 1
+            metalness 0
+          }
+          geometry Cylinder {
+            height 10.000
+            radius 0.150
+          }
+        }
+      ]
+    }
+  ]
+}
+
+Solid {
+  translation 90.000 -30.000 0.000
+  name "totem t2"
+  model "power_pole:t2"
+  recognitionColors [
+    0.55 0.45 0.35
+  ]
+  children [
+    Pose {
+      translation 0 0 5.000
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.55 0.45 0.35
+            roughness 1
+            metalness 0
+          }
+          geometry Cylinder {
+            height 10.000
+            radius 0.150
+          }
+        }
+      ]
+    }
+  ]
+}
+
+Solid {
+  translation 180.000 25.000 0.000
+  name "totem t3"
+  model "mast:t3"
+  recognitionColors [
+    0.7 0.7 0.75
+  ]
+  children [
+    Pose {
+      translation 0 0 15.000
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.7 0.7 0.75
+            roughness 1
+            metalness 0
+          }
+          geometry Cylinder {
+            height 30.000
+            radius 0.400
+          }
+        }
+      ]
+    }
+  ]
+}
+
+Mavic2Pro {
+  translation 0 0 0.1
+  name "r1"
+  controller "mrs_uav"
+  controllerArgs [
+    "1"
+    "rta"
+    "mavic_totem_webots.mrsd"
+    "../../worlds/mavic_totem_drift_ports.mrsp"
+    "uav_behaviours.mrsb"
+    "--totems"
+    "../../worlds/totem_worked.totems.csv"
+  ]
+  battery [
+    180000, 180000, 3000
+  ]
+  bodySlot [
+    Emitter {
+      name "emitter"
+      channel 1
+    }
+    Receiver {
+      name "receiver"
+      channel 1
+    }
+    Altimeter {
+      name "altimeter"
+    }
+    Camera {
+      rotation 0 1 0 1.5708
+      name "totem camera"
+      fieldOfView 2.7
+      width 64
+      height 64
+      recognition Recognition {
+        maxRange 80
+        occlusion 0
+        frameThickness 0
+      }
+    }
+  ]
+}
+
+Robot {
+  translation 0 -14 0.5
+  name "issuer"
+  controller "mrs_issuer"
+  controllerArgs [
+    "../../worlds/totem_mission.mrs"
+    "../../worlds/totem_worked.mrsl"
+    "../../worlds/mavic_totem_drift_results.csv"
+  ]
+  supervisor TRUE
+  children [
+    Emitter {
+      name "emitter"
+      channel 1
+    }
+    Receiver {
+      name "receiver"
+      channel 1
+    }
+  ]
+}

@@ -190,7 +190,7 @@ namespace MRS {
 			                                            "rear right propeller", "inertial unit", "gyro", "gps", "compass",
 			                                            "front left led", "front right led", "battery", "emitter", "receiver",
 			                                            "camera pitch", "camera yaw", "camera", "connector", "ranging",
-			                                            "hook", "load cell", "tag reader", "totem sensor", "altimeter"};
+			                                            "hook", "load cell", "tag reader", "totem sensor", "totem camera", "altimeter"};
 			// Motor positions from Mavic2Pro.proto: fl, fr, rl, rr; thrust constant signs.
 			static constexpr double kMotorX[4] = {0.0548537, 0.0548537, -0.177179, -0.177179};
 			static constexpr double kMotorY[4] = {0.151294, -0.151294, 0.127453, -0.127453};
@@ -383,7 +383,7 @@ namespace MRS {
 				return true;
 			}
 			std::optional<std::string> Receive() override {
-				if (Assignment().address == "totem sensor") return Observation();
+				if (Assignment().address == "totem sensor" || Assignment().address == "totem camera") return Observation();
 				if (sim_.inbox.empty()) return std::nullopt;
 				auto m = sim_.inbox.front();
 				sim_.inbox.pop_front();

@@ -187,3 +187,18 @@ TEST_CASE("totem flight: without a barometer a GNSS outage loses the height, and
 	CHECK(!r.done);
 	CHECK(r.last_leaf == "safety.emergency_land");
 }
+
+TEST_CASE("totem flight: the Webots robot files (camera totem sensor, barometer) fly a GNSS outage in QuadSim") {
+	Curve c;
+	FlightSpec s = Worked(c);
+	const std::string ex = MRS_SPEC_EXAMPLES;
+	s.definition = Read(ex + "/mavic_totem_webots.mrsd");
+	s.port_map = Read(ex + "/mavic_totem_webots.mrsp");
+	s.sensor.clear();  // the definition has its own totem sensor (totem.webots, "totem camera")
+	s.sensor_rate_hz = 5;
+	s.quad.gps_outages = {{22, 1000}};
+	const FlightResult r = Fly(s);
+	MESSAGE(FlightJson(r));
+	CHECK(r.done);
+	CHECK(r.max_dev < 1.5);
+}
