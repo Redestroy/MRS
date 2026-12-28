@@ -187,10 +187,19 @@ int main(int argc, char** argv) {
 		Algorithms::MrsLayer layer(controller, transport, functions, std::move(allocator), mrs);
 
 		std::string last, last_stack;
-		double next_status = 0.0;
+		double next_status = 0.0, next_debug = 0.0;
+		const bool totem_debug = std::getenv("MRS_TOTEM_DEBUG") != nullptr;
 		while (platform.Step()) {
 			const double t = platform.Time();
 			layer.Tick(t);
+			if (totem_debug && t >= next_debug) {  // MRS_TOTEM_DEBUG: the position estimate every 0.1 s
+				next_debug = t + 0.1;
+				const auto& w = controller.World();
+				auto g = [&](const char* f) { return w.Scalar(f, t).value_or(-999.0); };
+				std::printf("totem %.3f %s %.3f %.3f %.3f vel %.3f %.3f %.3f att %.4f %.4f %.4f matched %.0f rejected %.0f\n", t,
+				            w.SelectedSource("pose.enu").c_str(), g("pose.enu.x"), g("pose.enu.y"), g("pose.enu.z"), g("vel.enu.x"), g("vel.enu.y"),
+				            g("vel.enu.z"), g("att.roll"), g("att.pitch"), g("att.yaw"), g("totem.matched"), g("totem.rejected"));
+			}
 			if (t >= next_status) {  // a status line every 5 s, to see what the robot hears
 				next_status = t + 5.0;
 				const auto& m = layer.Messages().Stats();
