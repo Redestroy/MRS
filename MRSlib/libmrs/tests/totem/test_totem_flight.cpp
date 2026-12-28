@@ -202,3 +202,19 @@ TEST_CASE("totem flight: the Webots robot files (camera totem sensor, barometer)
 	CHECK(r.done);
 	CHECK(r.max_dev < 1.5);
 }
+
+TEST_CASE("totem flight: a GNSS outage with Webots-like drag (the filter learns the drag on GNSS)") {
+	Curve c;
+	FlightSpec s = Worked(c);
+	const std::string ex = MRS_SPEC_EXAMPLES;
+	s.definition = Read(ex + "/mavic_totem_webots.mrsd");
+	s.port_map = Read(ex + "/mavic_totem_webots.mrsp");
+	s.sensor.clear();
+	s.sensor_rate_hz = 5;
+	s.quad.drag = 0.38;  // linear damping ~0.69 /s, as Webots' defaultDamping 0.5
+	s.quad.gps_outages = {{22, 1000}};
+	const FlightResult r = Fly(s);
+	MESSAGE(FlightJson(r));
+	CHECK(r.done);
+	CHECK(r.max_dev < 1.5);
+}

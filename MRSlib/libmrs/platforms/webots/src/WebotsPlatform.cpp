@@ -212,8 +212,13 @@ namespace MRS {
 					seed_ = static_cast<unsigned>(p.Num("seed", 1.0));
 				}
 
+				// Observed once per new camera frame, not on a timer of its own: the recognition
+				// positions are those of the frame, and the attitude that turns them into ENU must be
+				// that of the same step. A timer out of phase with the camera paired a frame up to one
+				// period old with the current attitude and stamp, which shook the totem pose apart in
+				// flight (Webots run 3, GNSS outage).
 				std::optional<std::string> Receive() override {
-					if (Due()) Observe();
+					if (NewFrame()) Observe();
 					if (lines_.empty()) return std::nullopt;
 					auto out = lines_.front();
 					lines_.pop_front();
@@ -221,6 +226,18 @@ namespace MRS {
 				}
 
 			private:
+				bool NewFrame() {
+					if (!camera_->hasRecognition()) return false;
+					const int n = camera_->getRecognitionNumberOfObjects();
+					const webots::CameraRecognitionObject* objects = camera_->getRecognitionObjects();
+					std::vector<double> sig;
+					for (int k = 0; k < n && objects; ++k)
+						for (int i = 0; i < 3; ++i) sig.push_back(objects[k].position[i]);
+					if (sig == last_) return false;
+					last_ = std::move(sig);
+					return !last_.empty();
+				}
+
 				double Noise() {  // uniform in [-1, 1]
 					seed_ = seed_ * 1664525u + 1013904223u;
 					return (seed_ >> 8) / 8388608.0 - 1.0;
@@ -271,6 +288,7 @@ namespace MRS {
 				bool ids_;
 				unsigned seed_;
 				std::deque<std::string> lines_;
+				std::vector<double> last_;
 			};
 
 			// GNSS with simulated faults (spec 19 §8.4): bias_e/bias_n (m), drift_e/drift_n (m/s from
