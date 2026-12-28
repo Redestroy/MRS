@@ -236,8 +236,10 @@ TexturedBackgroundLight {{
   ]
 }}
 ''')
+    # The issuer stands beside the middle of the totems, within every robot's radio range.
+    issuer = ((max(xs) + min(xs)) / 2, min(ys) - 14)
     parts.append(f'''Robot {{
-  translation 0 -14 0.5
+  translation {issuer[0]:.1f} {issuer[1]:.1f} 0.5
   name "issuer"
   controller "mrs_issuer"
   controllerArgs [

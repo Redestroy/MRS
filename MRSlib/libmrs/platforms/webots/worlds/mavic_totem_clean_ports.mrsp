@@ -1,0 +1,19 @@
+# Port map for mavic_totem_webots.mrsd, written by make_totem_world.py for mavic_totem_clean.wbt:
+# the GNSS faults of the scenario are on the gps port (spec 19 §8.4).
+@: MRS 0.1/
+
+P: P_A m_fl motor SIM "front left propeller" 0/
+P: P_A m_fr motor SIM "front right propeller" 0/
+P: P_A m_rl motor SIM "rear left propeller" 0/
+P: P_A m_rr motor SIM "rear right propeller" 0/
+P: P_A imu inertial SIM "inertial unit" 1 rate_hz 125/
+P: P_A imu gyro SIM "gyro" 1 rate_hz 125/
+P: P_A gnss gnss SIM "gps" 1 rate_hz 31.25/
+P: P_A compass compass SIM "compass" 1 rate_hz 31.25/
+P: P_A leds led0 SIM "front left led" 0/
+P: P_A leds led1 SIM "front right led" 0/
+P: P_A bat battery SIM "battery" 1 rate_hz 1/
+P: P_A radio tx SIM "emitter" 0/
+P: P_A radio rx SIM "receiver" 1 rate_hz 31.25/
+P: P_A baro baro SIM "altimeter" 1 rate_hz 25/
+P: P_A lmk totem SIM "totem camera" 6 mode totem rate_hz 5 tilt 1.5708 range_m 80 report_id 0 noise_dir 0.005/

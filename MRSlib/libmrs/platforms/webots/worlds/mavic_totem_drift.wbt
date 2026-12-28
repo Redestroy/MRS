@@ -162,7 +162,7 @@ Mavic2Pro {
 }
 
 Robot {
-  translation 0 -14 0.5
+  translation 90.0 -44.0 0.5
   name "issuer"
   controller "mrs_issuer"
   controllerArgs [
