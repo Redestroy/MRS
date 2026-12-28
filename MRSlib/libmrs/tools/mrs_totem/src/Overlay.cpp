@@ -15,8 +15,17 @@ namespace MRS {
 
 			// Days since 1970-01-01 of "YYYY-MM-DD"; false when it is not a date.
 			bool Days(const std::string& s, long& out) {
+				if (s.size() < 10 || s[4] != '-' || s[7] != '-') return false;
+				auto digits = [&](std::size_t at, std::size_t n, int& v) {
+					v = 0;
+					for (std::size_t k = at; k < at + n; ++k) {
+						if (s[k] < '0' || s[k] > '9') return false;
+						v = v * 10 + (s[k] - '0');
+					}
+					return true;
+				};
 				int y = 0, m = 0, d = 0;
-				if (s.size() < 10 || std::sscanf(s.c_str(), "%4d-%2d-%2d", &y, &m, &d) != 3 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+				if (!digits(0, 4, y) || !digits(5, 2, m) || !digits(8, 2, d) || m < 1 || m > 12 || d < 1 || d > 31) return false;
 				y -= m <= 2;
 				const long era = (y >= 0 ? y : y - 399) / 400;
 				const long yoe = y - era * 400;
