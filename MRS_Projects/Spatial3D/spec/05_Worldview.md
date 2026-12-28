@@ -109,6 +109,8 @@ The thresholds are configuration, not spec.
 | `repulse.enu`, `repulse.nearest`, `repulse.count` | vec3, scalar, scalar | `RepulsionProcessor` | Repulsion away from nearby robots, m/s (spec 15 §4) |
 | `det.<class>.<n>.enu` | vec3 | `DetectionProcessor` | Object detections |
 | `payload.id` | scalar | `PayloadProcessor` | The package the robot carries, 0 when its bay is empty (WP7, spec 11 §3.1) |
+| `totem.<id>.rel.enu`, `totem.<id>.range`, `totem.<id>.residual` | vec3, scalar, scalar | `TotemProcessor` | The robot relative to a mapped totem, and the baseline residual of its acquisition; `max_age` = the coast limit (spec 19 §6.2) |
+| `totem.matched`, `totem.rejected`, `totem.unsupported` | scalar | `TotemProcessor` | Observation counters (spec 19 §6.2) |
 
 ## 5. Processors
 
@@ -151,11 +153,11 @@ Default source orders (version 0.1, UAV):
 
 | Field | Sources, best first | Offered by |
 |---|---|---|
-| `pose.enu` | `gnss`, `local` | `GeoToLocalProcessor` (from `geo.position`), `LocalPositionProcessor` (`V_POS3`) |
+| `pose.enu` | `gnss`, `local`, `totem` | `GeoToLocalProcessor` (from `geo.position`), `LocalPositionProcessor` (`V_POS3`), `TotemProcessor` (`V_LMK`, spec 19 §6.4) |
 | `alt.amsl` | `baro`, `gnss`, `local` | `BaroAltitudeProcessor` (`V_BARO`), `GnssAltitudeProcessor` (`geo.position.alt`), `LocalAltitudeProcessor` (`V_POS3` z + `alt0`) |
 | `alt.agl` | `range`, `amsl` | `RangeAltitudeProcessor` (`V_RNG`), `AglFromAmslProcessor` (`alt.amsl` − ground) |
 | `heading` | `compass`, `attitude` | `CompassHeadingProcessor` (`V_MAG`), `AttitudeHeadingProcessor` (`V_ATT` yaw, converted, spec 00 §3) |
-| `vel.enu` | `nav`, `kinematics` | `VelocityProcessor` (`V_VEL3`, an autopilot's estimate, spec 14 §5), `KinematicsEstimator` (from `pose.enu`) |
+| `vel.enu` | `nav`, `totem`, `kinematics` | `VelocityProcessor` (`V_VEL3`, an autopilot's estimate, spec 14 §5), `TotemProcessor` (only while `pose.enu` comes from it, spec 19 §6.4), `KinematicsEstimator` (from `pose.enu`) |
 
 * Ground altitude in version 0.1 is flat ground at the robot's home: `alt0 + home.enu.z`, or `alt0` before the mission header arrives.
 * A robot without a barometer (the stock Webots Mavic) gets `alt.amsl` from GNSS; one with a rangefinder gets `alt.agl` from it. Nothing else changes.
@@ -191,12 +193,13 @@ The self model (spec 04 §7) works out which fields a robot can provide from des
 | `RelativePositionProcessor` | `V_REL3` | — | `rel` (the `rel.<id>.*` subtree) | (WP11, spec 15 §3.2) |
 | `WorldviewSyncProcessor` | `V_FLD` | — | `sync` (the `sync.<id>.*` subtree); offers peers' fields under source `peer:<id>` | (WP11, spec 15 §2.4) |
 | `RepulsionProcessor` | — | — | `repulse` (`repulse.enu`, `.nearest`, `.count`) | (WP11, spec 15 §4) |
+| `TotemProcessor` | `V_LMK` | — | `totem` (the `totem.*` subtree) | `pose.enu`/`totem`, `vel.enu`/`totem` (spec 19 §6) |
 
 A processor is in the robot's chain when at least one of its subscriptions is produced (or it has none) and its needs are met; this is the same fixed point as spec 04 §7. Processors whose inputs never appear are left out, so they cost nothing.
 
 ### 5.3 Processor rules (version 0.1)
 
-* `KinematicsEstimator`: an alpha-beta filter per axis over `pose.enu` (α = 0.85, β = 0.3 by default), run once per new `pose.enu` stamp. `vel.enu` is valid from the second sample; `acc.enu` is the low-pass filtered difference of `vel.enu` (γ = 0.3), valid from the third.
+* `KinematicsEstimator`: an alpha-beta filter per axis over `pose.enu` (α = 0.85, β = 0.3 by default), run once per new `pose.enu` stamp. It starts over when the `pose.enu` source changes (spec 19 §6.4). `vel.enu` is valid from the second sample; `acc.enu` is the low-pass filtered difference of `vel.enu` (γ = 0.3), valid from the third.
 * `FlightStateProcessor`: `airborne` and `landed` as in §4.2, with `armed` treated as unknown. `armed` itself comes from the flight control unit's state in WP4. `home` reads `home.enu` and is invalid while `home.enu` is missing.
 * `GeofenceProcessor`: the box of the mission header (spec 06 §6), stored as the mission fields `geofence.xmin`, `.xmax`, `.ymin`, `.ymax` and `.zmax`. `geofence.inside` is invalid while they are missing.
 * `PeerStateProcessor`: a `V_PEER` view from robot `N` writes `peer.rN.pose.enu`, `peer.rN.vel.enu`, `peer.rN.battery.remaining` and `peer.rN.task`, stamped with the view's stamp, and the peer's semantic object.
@@ -233,6 +236,7 @@ Every view code starts with the slot `num stamp` (mission time of the informatio
 | `V_TAG` | `num package`, `num x`, `num y`, `num z`, `num area`, `num mass` | the label of the package on a sling's hook (spec 18 §2.3) |
 | `V_SLG` | `num load`, `num length`, `num open` | a sling's load cell (spec 18 §2.3) |
 | `V_FLD` | `id path`, `num value` | a world field a peer shared (WP11, spec 15 §2.2) |
+| `V_LMK` | `id type`, `id totem` (`_` = unknown), `num az`, `num el`, `num range`, `num sigma_az`, `num sigma_el`, `num sigma_r`, `num fused` | landmark (totem) sensor; az clockwise from north, rad; −1 = not measured (spec 19 §6.1) |
 | `V_P2` | `num x`, `num y`, `num yaw` | legacy 2D pose (E-puck) |
 
 **View matching (`C_V`)** in version 0.1 is defined only for:

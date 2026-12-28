@@ -68,6 +68,17 @@ namespace MRS {
 				void OnConfigure() override;
 			};
 
+			// V_LMK landmark observations (spec 19 §6.1): a black-box totem sensor. Its port delivers
+			// each observation as a V_LMK record line (Receive), stamped with the time of
+			// measurement; the sensor can be swapped without changing the task or the processor.
+			class TotemSensor : public Sensor {
+			public:
+				void Sample(double t, std::vector<View>& out) override;
+
+			protected:
+				void OnConfigure() override;
+			};
+
 			// V_MAG: heading = atan2(n_y, n_x) of the body-frame north vector, wrapped to [0, 2π).
 			class Compass : public Sensor {
 			public:

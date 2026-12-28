@@ -8,6 +8,7 @@
 #include "mrs/protocol/Record.h"
 #include "mrs/world/Neighbours.h"
 #include "mrs/world/Processor.h"
+#include "mrs/world/Totems.h"
 
 namespace MRS {
 	namespace Environment {
@@ -34,6 +35,7 @@ namespace MRS {
 			double detection_radius = 2.0;
 			RepulsionConfig repulsion;  // spec 15 §4
 			DeliveryConfig delivery;    // spec 18 §3.3
+			TotemConfig totem;          // spec 19 §6.2
 		};
 
 		// Every UAV processor, in catalog order.

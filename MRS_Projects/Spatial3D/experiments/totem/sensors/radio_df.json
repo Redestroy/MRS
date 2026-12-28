@@ -1,0 +1,3 @@
+{"name": "radio_df", "sensor_type": "radio", "types": [],
+ "range_m": 300, "azimuth_fov_deg": 360, "elevation_min_deg": -90, "elevation_max_deg": 90,
+ "id_capable": true, "rate_hz": 1, "latency_s": 0.5, "confirm_s": 2.0, "sigma_m": 3.0, "max_coast_s": 20}

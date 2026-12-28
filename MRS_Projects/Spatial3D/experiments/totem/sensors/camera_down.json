@@ -1,0 +1,3 @@
+{"name": "camera_down", "sensor_type": "camera", "types": ["power_pole", "mast"],
+ "range_m": 80, "azimuth_fov_deg": 360, "elevation_min_deg": -90, "elevation_max_deg": -5,
+ "id_capable": false, "rate_hz": 2, "latency_s": 0.2, "confirm_s": 1.0, "sigma_m": 0.5, "max_coast_s": 10}

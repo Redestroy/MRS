@@ -49,3 +49,10 @@ if(TARGET mrs_c)
 	endif()
 	add_test(NAME mrs_capi_test COMMAND mrs_capi_test)
 endif()
+
+# The totem tool (spec 19), when the tools are built.
+if(TARGET mrs_totem_lib)
+	target_sources(mrs_tests PRIVATE totem/test_totem.cpp)
+	target_sources(mrs_tests PRIVATE totem/test_totem_flight.cpp)
+	target_link_libraries(mrs_tests PRIVATE mrs_totem_lib mrs_totem_sim_lib)
+endif()
