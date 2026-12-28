@@ -154,7 +154,7 @@ Device `totem.sim` (`D_S`, port `totem`, address `"totem sensor"`). At `rate_hz`
 * **Totem camera.** A Webots `Camera` with a `Recognition` node, on a port with `mode totem`, is the totem sensor (`totem.webots`, the same `TotemSensor`): every recognized object whose `model` is `<type>` or `<type>:<id>` becomes a `V_LMK` line. The direction is turned into ENU with the inertial unit and the mount's `tilt` (rad about the body's y axis; 1.5708 looks straight down). The camera frame is x forward, y left, z up. Recognition is exact, so `noise_range_m` and `noise_dir` add uniform noise; `report_id 0` drops the id.
 * **GNSS faults.** The `gps` port takes `bias_e`, `bias_n` (m), `drift_e`, `drift_n` (m/s) and `outage_start`, `outage_end` (s).
 * **Robot files.** `mavic_totem_webots.mrsd` and `.mrsp` (spec examples): the Mavic with a barometer and the totem camera. `mrs_uav --totems overlay.csv` loads the robot-side overlay.
-* **Worlds.** `platforms/webots/worlds/make_totem_world.py` writes a world from the overlay, the header, the timeline and the robot's CSV: the totems as Solids at their positions (optionally moved, or with lookalikes), the Mavic with an Altimeter and a downward recognition camera (64 × 64 px, field of view 2.7 rad), the issuer, and a port map with the scenario's GNSS faults. `mavic_totem_drift.wbt` and `mavic_totem_outage.wbt` are the worked example with drift and with an outage. They have been checked in QuadSim with the same robot files (§9), not yet in Webots.
+* **Worlds.** `platforms/webots/worlds/make_totem_world.py` writes a world from the overlay, the header, the timeline and the robot's CSV: the totems as Solids at their positions (optionally moved, or with lookalikes), the Mavic with an Altimeter and a downward recognition camera (64 × 64 px, field of view 2.7 rad), the issuer, and a port map with the scenario's GNSS faults. `mavic_totem_drift.wbt` and `mavic_totem_outage.wbt` are the worked example with drift and with an outage. They fly in Webots R2025a (§9).
 
 ## 9. Tests
 
@@ -175,6 +175,16 @@ Device `totem.sim` (`D_S`, port `totem`, address `"totem sensor"`). At `rate_hz`
 | GNSS lost from 22 s, with barometer | done on totems; 0.57 m (the largest value is from the GNSS part); 56 s instead of 43 s; the along-track estimate runs up to 3 m ahead, since the filter does not model drag |
 | GNSS lost from 22 s, no barometer | the FCU loses its state (no height source) and the robot lands |
 | The Webots robot files (`mavic_totem_webots`: camera totem sensor at 5 Hz, 0.3° noise, barometer), GNSS lost from 22 s | done; 0.08 m |
+
+Webots R2025a on JB's workstation (2026-12-28, commit b0f13a52, `make_totem_world.py` worlds, camera totem sensor at 5 Hz):
+
+| World | Result |
+|---|---|
+| `mavic_totem_clean.wbt` (no GNSS faults) | done, 56.2 s; largest distance from the path 1.10 m |
+| `mavic_totem_drift.wbt` (GNSS drifts 0.08 m/s per axis; the GNSS estimate is 12.6 m off at the end) | done, 56.5 s; 1.51 m |
+| `mavic_totem_outage.wbt` (no GNSS from 22 s) | done, 56.2 s on totems and the barometer; estimate within 0.22 m of the truth (mean 0.08 m), velocity within 0.5 m/s |
+
+Found and fixed on the way: the robot's done message was lost beyond the 200 m radio range (now 1000 m); the camera port slowed the shared inertial unit to 5 Hz (takeoff flips); recognition frames were paired with a later attitude; the filter read the cruise tilt as acceleration (drag, §6.4). Open: in Webots the GNSS estimate is about 1.9 m off in y at x ≈ 45 m with no fault set, so Webots' WGS84 conversion and the MRS one differ; the handover still slows the robot to about 2 m/s for a few seconds (the 0.5 s stale GNSS, §6.4).
 
 ## 10. Differences from the research notes (for JB's review)
 
