@@ -29,7 +29,8 @@ namespace MRS {
 			bool offer_pose = true;    // offer pose.enu as source "totem" (ranked after gnss and local)
 			double nav_alpha = 0.4;    // position gain of the totem navigation filter (spec 19 §6.4)
 			double nav_beta = 0.1;     // velocity gain of the totem navigation filter
-			bool nav_tilt = true;      // predict with the acceleration the attitude gives (multicopter)
+			bool nav_tilt = true;      // predict with the acceleration the attitude gives (multicopter), less drag
+			double drag_tau_s = 3.0;   // s, time constant of the drag estimate learned on GNSS
 		};
 
 		// The robot-side overlay (spec 19 §6.3): CSV lines "id,type,x,y,z,sigma_h" (ENU); a header

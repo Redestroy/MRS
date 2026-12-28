@@ -108,7 +108,7 @@ namespace MRS {
 			std::ofstream track;
 			if (!spec.track_csv.empty()) {
 				track.open(spec.track_csv, std::ios::binary);
-				track << "t,x,y,z,gnss_dx,gnss_dy,pose_source,leaf,est_x,est_y,est_z,vel_z,agl,amsl,amsl_source\n";
+				track << "t,x,y,z,gnss_dx,gnss_dy,pose_source,leaf,est_x,est_y,est_z,vel_z,agl,amsl,vel_x,amsl_source,true_vx\n";
 			}
 			FlightResult r;
 			r.segments.resize(spec.segments.size());
@@ -164,11 +164,11 @@ namespace MRS {
 					      << Protocol::FormatNumber(std::round(p[1] * 1000) / 1000) << "," << Protocol::FormatNumber(std::round(p[2] * 1000) / 1000) << ","
 					      << Protocol::FormatNumber(gx) << "," << Protocol::FormatNumber(gy) << "," << w.SelectedSource("pose.enu") << ","
 					      << (leaf ? *leaf : std::string());
-					for (const char* f : {"pose.enu.x", "pose.enu.y", "pose.enu.z", "vel.enu.z", "alt.agl", "alt.amsl"}) {
+					for (const char* f : {"pose.enu.x", "pose.enu.y", "pose.enu.z", "vel.enu.z", "alt.agl", "alt.amsl", "vel.enu.x"}) {
 						const auto v = w.Scalar(f, now);
 						track << "," << (v ? Protocol::FormatNumber(std::round(*v * 1000) / 1000) : std::string("-"));
 					}
-					track << "," << w.SelectedSource("alt.amsl") << "\n";
+					track << "," << w.SelectedSource("alt.amsl") << "," << Protocol::FormatNumber(std::round(robot.sim.vel[0] * 1000) / 1000) << "\n";
 				}
 				if (all) {
 					r.done = r.failed.empty();

@@ -108,11 +108,11 @@ The robot loads the totems it may meet from a CSV file, `id,type,x,y,z,sigma_h` 
 When the robot's position comes from totems, the velocity must not come from `KinematicsEstimator` (which differentiates `pose.enu`). That would close a loop, pose → velocity → propagation → pose, which runs away on the first noisy fix (found in the outage test: 35 m/s after one fix). So the processor keeps its own filter:
 
 * the fixes `T + q` of one sensor frame are averaged into one update of an alpha-beta filter (α 0.4, β 0.1);
-* between fixes, while the totem pose is in use, the attitude gives the horizontal acceleration, `a = g·tan(tilt)` (the multicopter law the FCU commands with; `nav_tilt`);
+* between fixes, while the totem pose is in use, the attitude gives the horizontal acceleration less drag, `a = g·tan(tilt) − k·v` (the multicopter law the FCU commands with; `nav_tilt`). The drag `k` is learned while GNSS is in use, from the tilt, `acc.enu` and `vel.enu` (low-pass, `drag_tau_s` 3 s). Without it the tilt that only holds cruise speed reads as acceleration, and at a 5 Hz fix rate the velocity estimate ran 1.5 m/s ahead in Webots until the Mavic flipped;
 * height and climb rate come from a barometer when the robot has one (`alt.amsl` source `baro`), because the elevation angle is the noisiest axis of a fix;
 * while GNSS (or an autopilot's velocity) is there, its velocity is used, and the filter only follows the fixes, so the switch to totems is smooth.
 
-`KinematicsEstimator` now starts over when the `pose.enu` source changes, because the jump between two sources is not motion.
+`KinematicsEstimator` now starts over when the `pose.enu` source changes, because the jump between two sources is not motion. When GNSS stops, the last fix stays in use until it is `max_age` (0.5 s) old, so the switch to totems comes 0.5 s late, with a jump of the GNSS error at that moment.
 
 ## 7. The task
 

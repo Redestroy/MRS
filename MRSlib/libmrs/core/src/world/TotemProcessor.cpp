@@ -279,23 +279,33 @@ namespace MRS {
 					baro_.t = e->stamp;
 				}
 
-				// Between fixes, while this filter is the robot's position, the tilt gives the horizontal
-				// acceleration (a multicopter accelerates along its tilt: a = g tan(tilt), the same law
-				// the FCU uses to command it). Without it a 2 Hz fix rate lags every speed change, and
-				// the flight loop closed over the lag oscillates.
+				// The horizontal acceleration the tilt commands: a multicopter accelerates along its tilt,
+				// a = g tan(tilt), the same law the FCU uses to command it.
+				static bool TiltAcc(const Worldview& w, double t, double& ax, double& ay) {
+					const auto roll = w.Scalar("att.roll", t), pitch = w.Scalar("att.pitch", t), yaw = w.Scalar("att.yaw", t);
+					if (!roll || !pitch || !yaw) return false;
+					const double g = 9.81, a_fwd = g * std::tan(*pitch), a_left = -g * std::tan(*roll);
+					const double c = std::cos(*yaw), sn = std::sin(*yaw);
+					ax = c * a_fwd - sn * a_left;
+					ay = sn * a_fwd + c * a_left;
+					return true;
+				}
+
+				// Between fixes, while this filter is the robot's position, it predicts with the tilt's
+				// acceleration less the drag, a = g tan(tilt) − k v. Without the tilt a 2 Hz fix rate lags
+				// every speed change; without the drag the tilt that only holds the cruise speed reads
+				// as acceleration (3.7 m/s² at 5 m/s in Webots), and the velocity runs ahead of the
+				// robot until the flight loop oscillates (Webots run 4, 5 Hz). k is learned while
+				// another position source is in use, from the tilt, acc.enu and vel.enu.
 				void NavPredict(const Worldview& w, double t) {
-					if (!nav_.ready) return;
-					const double dt = t - nav_.t;
-					if (dt <= 0) return;
+					const double dt = nav_.ready ? t - nav_.t : 0.0;
 					double ax = 0, ay = 0;
-					if (c_.nav_tilt && w.SelectedSource("pose.enu") == "totem") {
-						const auto roll = w.Scalar("att.roll", t), pitch = w.Scalar("att.pitch", t), yaw = w.Scalar("att.yaw", t);
-						if (roll && pitch && yaw) {
-							const double g = 9.81, a_fwd = g * std::tan(*pitch), a_left = -g * std::tan(*roll);
-							const double c = std::cos(*yaw), sn = std::sin(*yaw);
-							ax = c * a_fwd - sn * a_left;
-							ay = sn * a_fwd + c * a_left;
-						}
+					const bool own = w.SelectedSource("pose.enu") == "totem";
+					if (c_.nav_tilt && !own && dt > 0) LearnDrag(w, t, dt);
+					if (!nav_.ready || dt <= 0) return;
+					if (c_.nav_tilt && own && TiltAcc(w, t, ax, ay)) {
+						ax -= drag_ * nav_.v.x;
+						ay -= drag_ * nav_.v.y;
 					}
 					nav_.x.x += nav_.v.x * dt + 0.5 * ax * dt * dt;
 					nav_.x.y += nav_.v.y * dt + 0.5 * ay * dt * dt;
@@ -303,6 +313,18 @@ namespace MRS {
 					nav_.v.x += ax * dt;
 					nav_.v.y += ay * dt;
 					nav_.t = t;
+				}
+
+				// k from (a_tilt − a) · v / |v|², low-pass filtered over drag_tau_s, while moving.
+				void LearnDrag(const Worldview& w, double t, double dt) {
+					double tx = 0, ty = 0;
+					if (!TiltAcc(w, t, tx, ty)) return;
+					const auto vx = w.Scalar("vel.enu.x", t), vy = w.Scalar("vel.enu.y", t), ax = w.Scalar("acc.enu.x", t), ay = w.Scalar("acc.enu.y", t);
+					if (!vx || !vy || !ax || !ay) return;
+					const double v2 = *vx * *vx + *vy * *vy;
+					if (v2 < 4.0) return;  // below 2 m/s the drag is lost in the noise
+					const double k = std::clamp(((tx - *ax) * *vx + (ty - *ay) * *vy) / v2, 0.0, 2.0);
+					drag_ += std::min(1.0, dt / c_.drag_tau_s) * (k - drag_);
 				}
 
 				void Count(Worldview& w, const std::string& path, double t) { w.SetScalar(path, ++counts_[path], t, "totem"); }
@@ -340,6 +362,7 @@ namespace MRS {
 					double t = 0, fix_t = 0;
 				};
 				Nav nav_;
+				double drag_ = 0.0;  // 1/s, learned (LearnDrag)
 				V3 batch_, batch_vel_;
 				int batch_n_ = 0;
 				double batch_t_ = 0;

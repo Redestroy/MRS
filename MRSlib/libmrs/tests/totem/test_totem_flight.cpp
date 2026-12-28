@@ -1,6 +1,7 @@
 // Totem flights in QuadSim (spec 19 §8, the research note's verification table): straight
 // flight, map error, lost totem, wrong match and sensor swap.
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -213,6 +214,7 @@ TEST_CASE("totem flight: a GNSS outage with Webots-like drag (the filter learns 
 	s.sensor_rate_hz = 5;
 	s.quad.drag = 0.38;  // linear damping ~0.69 /s, as Webots' defaultDamping 0.5
 	s.quad.gps_outages = {{22, 1000}};
+	if (const char* f = std::getenv("MRS_TOTEM_TRACK")) s.track_csv = f;
 	const FlightResult r = Fly(s);
 	MESSAGE(FlightJson(r));
 	CHECK(r.done);
