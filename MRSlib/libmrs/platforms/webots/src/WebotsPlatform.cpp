@@ -174,6 +174,14 @@ namespace MRS {
 				std::string prefix_;
 			};
 
+			// An inertial unit that other ports share (the flight controller's attitude, ranging, the
+			// totem camera) keeps its fastest sampling period: enable() with a slower one would make
+			// the attitude loop run on samples up to 1/rate_hz old, which flips the Mavic.
+			void EnableShared(webots::InertialUnit* imu, int period_ms) {
+				const int current = imu->getSamplingPeriod();
+				if (current <= 0 || period_ms < current) imu->enable(period_ms);
+			}
+
 			// R = Rz(yaw) Ry(pitch) Rx(roll), body to world, from an inertial unit's roll, pitch and yaw.
 			void BodyToWorld(const double* rpy, double R[9]) {
 				const double cr = std::cos(rpy[0]), sr = std::sin(rpy[0]), cp = std::cos(rpy[1]), sp = std::sin(rpy[1]), cy = std::cos(rpy[2]),
@@ -676,7 +684,7 @@ namespace MRS {
 			if (a.address == "ranging") {
 				webots::Device* imu = robot_.getDevice(a.params.Text("inertial", "inertial unit"));
 				if (!imu || imu->getNodeType() != webots::Node::INERTIAL_UNIT) return nullptr;
-				static_cast<webots::InertialUnit*>(imu)->enable(period);
+				EnableShared(static_cast<webots::InertialUnit*>(imu), period);
 				return std::make_unique<RangingPort>(a, robot_, period, static_cast<webots::InertialUnit*>(imu), bearings_);
 			}
 			if (a.address == "tag reader") {
@@ -702,7 +710,7 @@ namespace MRS {
 				return std::make_unique<GpsPort>(a, robot_, period, gps, wgs84);
 			}
 			case webots::Node::INERTIAL_UNIT:
-				static_cast<webots::InertialUnit*>(d)->enable(period);
+				EnableShared(static_cast<webots::InertialUnit*>(d), period);
 				return std::make_unique<VectorPort>(a, robot_, period, d,
 				                                    [](webots::Device* x) { return static_cast<webots::InertialUnit*>(x)->getRollPitchYaw(); }, 3);
 			case webots::Node::GYRO:
@@ -728,7 +736,7 @@ namespace MRS {
 				if (a.params.Text("mode", "") == "totem") {
 					webots::Device* imu = robot_.getDevice(a.params.Text("inertial", "inertial unit"));
 					if (!imu || imu->getNodeType() != webots::Node::INERTIAL_UNIT) return nullptr;
-					static_cast<webots::InertialUnit*>(imu)->enable(period);
+					EnableShared(static_cast<webots::InertialUnit*>(imu), period);
 					return std::make_unique<TotemCameraPort>(a, robot_, period, static_cast<webots::Camera*>(d), static_cast<webots::InertialUnit*>(imu));
 				}
 				return std::make_unique<CameraPort>(a, robot_, static_cast<webots::Camera*>(d), period);
