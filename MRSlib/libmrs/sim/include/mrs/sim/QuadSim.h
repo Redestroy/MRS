@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,19 @@ namespace MRS {
 			double capacity_wh = 50.0;
 			double gps_noise = 0.0;  // m, uniform
 			unsigned long long seed = 42;  // of the GPS noise
+			// Degraded GNSS (spec 19 §8.2): a constant bias, a drift that grows with time, and
+			// outages (t0, t1) during which the receiver has no fix.
+			std::array<double, 3> gps_bias{0, 0, 0};   // m
+			std::array<double, 3> gps_drift{0, 0, 0};  // m/s
+			std::vector<std::pair<double, double>> gps_outages;
+		};
+
+		// A landmark of the simulated world, where it really is (spec 19 §8.1). The robot's own
+		// overlay may differ: a moved, missing or extra totem.
+		struct SimTotem {
+			std::string id;    // reported when the sensor reports ids
+			std::string type;  // reported as the landmark class
+			std::array<double, 3> pos{0, 0, 0};  // ENU, the reference point
 		};
 
 		class QuadSim : public Port::IPlatform {
@@ -77,6 +91,14 @@ namespace MRS {
 			std::array<double, 3> wind{0, 0, 0};  // N, a constant disturbance force
 			// The other robots, for the ranging sensor (spec 15 §3.1): robot id and its simulator.
 			std::vector<std::pair<int, const QuadSim*>> peers;
+			// The landmarks the totem sensor sees (spec 19 §8.1); null: none.
+			const std::vector<SimTotem>* totems = nullptr;
+			bool totems_blind = false;  // the sensor reports nothing (the lost-totem test)
+			bool GpsFix() const {
+				for (const auto& [a, b] : p_.gps_outages)
+					if (t_ >= a && t_ < b) return false;
+				return true;
+			}
 
 			double Energy() const { return energy_wh_; }
 			void SetEnergy(double wh) { energy_wh_ = wh; }
@@ -168,7 +190,7 @@ namespace MRS {
 			                                            "rear right propeller", "inertial unit", "gyro", "gps", "compass",
 			                                            "front left led", "front right led", "battery", "emitter", "receiver",
 			                                            "camera pitch", "camera yaw", "camera", "connector", "ranging",
-			                                            "hook", "load cell", "tag reader"};
+			                                            "hook", "load cell", "tag reader", "totem sensor", "totem camera", "altimeter"};
 			// Motor positions from Mavic2Pro.proto: fl, fr, rl, rr; thrust constant signs.
 			static constexpr double kMotorX[4] = {0.0548537, 0.0548537, -0.177179, -0.177179};
 			static constexpr double kMotorY[4] = {0.151294, -0.151294, 0.127453, -0.127453};
@@ -290,9 +312,18 @@ namespace MRS {
 				const std::string& a = Assignment().address;
 				const auto& R = sim_.R_;
 				if (a == "gps") {
+					if (!sim_.GpsFix()) return false;
+					double e[3];
+					for (int k = 0; k < 3; ++k) e[k] = sim_.p_.gps_bias[k] + sim_.p_.gps_drift[k] * sim_.t_;
 					double lat, lon, alt;
-					sim_.geo_.ToGeodetic({sim_.pos[0] + sim_.Noise(), sim_.pos[1] + sim_.Noise(), sim_.pos[2] + sim_.Noise()}, lat, lon, alt);
+					sim_.geo_.ToGeodetic({sim_.pos[0] + e[0] + sim_.Noise(), sim_.pos[1] + e[1] + sim_.Noise(), sim_.pos[2] + e[2] + sim_.Noise()}, lat, lon,
+					                     alt);
 					v = {lat, lon, alt};
+				} else if (a == "altimeter") {
+					// A barometer: true altitude AMSL, unaffected by GNSS faults (spec 19 §8.2).
+					double lat, lon, alt;
+					sim_.geo_.ToGeodetic({sim_.pos[0], sim_.pos[1], sim_.pos[2]}, lat, lon, alt);
+					v = {alt};
 				} else if (a == "inertial unit") {
 					v = {sim_.Roll(), sim_.Pitch(), sim_.Yaw()};
 				} else if (a == "gyro") {
@@ -352,6 +383,7 @@ namespace MRS {
 				return true;
 			}
 			std::optional<std::string> Receive() override {
+				if (Assignment().address == "totem sensor" || Assignment().address == "totem camera") return Observation();
 				if (sim_.inbox.empty()) return std::nullopt;
 				auto m = sim_.inbox.front();
 				sim_.inbox.pop_front();
@@ -359,9 +391,49 @@ namespace MRS {
 			}
 
 		private:
+			// The simulated totem sensor (spec 19 §8.1): at rate_hz, every landmark within range_m and
+			// the elevation limits, as V_LMK record lines stamped with the time of measurement and
+			// delivered latency_s later. Uniform noise of noise_range_m and noise_dir (rad); with
+			// report_id 0 only the type is reported; each landmark is missed with probability miss.
+			std::optional<std::string> Observation() {
+				const auto& p = Assignment().params;
+				if (sim_.t_ + 1e-9 >= next_) {
+					next_ = sim_.t_ + period_ - 1e-9;
+					if (sim_.totems && !sim_.totems_blind) {
+						const double range = p.Num("range_m", 80.0), nr = p.Num("noise_range_m", 0.0), nd = p.Num("noise_dir", 0.0);
+						const double el_min = p.Num("elevation_min", -1.5707963267948966), el_max = p.Num("elevation_max", 1.5707963267948966);
+						const bool ids = p.Num("report_id", 1.0) > 0.5;
+						const double miss = p.Num("miss", 0.0), latency = p.Num("latency_s", 0.0);
+						for (const auto& tt : *sim_.totems) {
+							double d[3];
+							for (int k = 0; k < 3; ++k) d[k] = tt.pos[k] - sim_.pos[k];
+							const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+							if (r > range || r < 1e-6) continue;
+							const double el = std::asin(std::clamp(d[2] / r, -1.0, 1.0));
+							if (el < el_min || el > el_max) continue;
+							if (miss > 0 && (sim_.RangeNoise() + 1.0) / 2.0 < miss) continue;
+							double az = std::atan2(d[0], d[1]);  // clockwise from north
+							if (az < 0) az += 2 * 3.14159265358979323846;
+							const double rr = r + nr * sim_.RangeNoise(), aa = az + nd * sim_.RangeNoise(), ee = el + nd * sim_.RangeNoise();
+							const double s_r = std::max(0.05, nr / std::sqrt(3.0)), s_d = std::max(0.001, nd / std::sqrt(3.0));
+							std::ostringstream line;
+							line.precision(10);
+							line << "V: V_LMK " << sim_.t_ << " " << tt.type << " " << (ids ? tt.id : std::string("_")) << " " << aa << " " << ee << " " << rr << " "
+							     << s_d << " " << s_d << " " << s_r << " 0/\n";
+							pending_.push_back({sim_.t_ + latency, line.str()});
+						}
+					}
+				}
+				if (pending_.empty() || pending_.front().first > sim_.t_ + 1e-9) return std::nullopt;
+				auto out = pending_.front().second;
+				pending_.pop_front();
+				return out;
+			}
+
 			QuadSim& sim_;
 			double period_;
 			double next_ = 0;
+			std::deque<std::pair<double, std::string>> pending_;
 		};
 
 		inline std::unique_ptr<Port::Port> QuadSim::Open(const Port::PortAssignment& a) {

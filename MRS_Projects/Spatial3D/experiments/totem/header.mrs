@@ -1,0 +1,3 @@
+# Mission header for the totem experiments (spec 19 §8): Riga reference, one robot at the origin.
+@: MRS 0.1/
+H: H_M totem1 56.9496 24.1052 10 -300 800 -300 300 120 20 3 120 1 1 0 0 0/

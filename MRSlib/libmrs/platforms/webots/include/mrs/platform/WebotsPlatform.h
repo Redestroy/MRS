@@ -32,6 +32,10 @@ namespace MRS {
 		//                      1/rate_hz and range_m (spec 15 §3.1); parameter inertial (default "inertial unit")
 		//   Connector, mode sling       Read: held, open; Write 0: open (spec 18 §2.2). Parameter hook_open_s
 		//   PositionSensor, mode sling  Read: load kg, line length m, open. Parameters spring, tare, length, length_open
+		//   GPS            also simulated faults: bias_e, bias_n (m), drift_e, drift_n (m/s), outage_start, outage_end (s)
+		//   Camera, mode totem          Receive: V_LMK lines of the camera's Recognition objects whose model is
+		//                               "<type>" or "<type>:<id>" (spec 19 §8.4). Parameters tilt, range_m,
+		//                               report_id, noise_range_m, noise_dir, inertial
 		//   address "tag reader"        Read: id, dest x y z, area, mass of the package on the hook, or 0;
 		//                               needs a supervisor robot. Parameter reach
 		// `rate_hz` sets the sampling period, rounded up to a multiple of the basic time step.

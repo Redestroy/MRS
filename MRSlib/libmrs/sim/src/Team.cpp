@@ -8,6 +8,7 @@
 
 #include "mrs/device/uav/UavDevices.h"
 #include "mrs/protocol/Parser.h"
+#include "mrs/protocol/Writer.h"
 #include "mrs/task/BehaviourLibrary.h"
 #include "mrs/task/Function.h"
 
@@ -142,6 +143,27 @@ namespace MRS {
 			return p + line.str();
 		}
 
+		std::string WithTotemSensor(const std::string& definition, const std::map<std::string, double>& params) {
+			std::smatch m;
+			if (!std::regex_search(definition, m, std::regex("D_J frame mech_bus 0 D_1\\.\\.([0-9]+)/"))) return definition;
+			const int n = std::stoi(m[1]) + 1;
+			std::string d = std::regex_replace(definition, std::regex("(D_J frame mech_bus 0 D_1\\.\\.)[0-9]+/"), "$01" + std::to_string(n) + "/");
+			std::ostringstream line;
+			line << "D_" << n << ": D_S lmk totem.sim " << params.size() + 1 << " device \"totem sensor\"";
+			for (const auto& [k, v] : params) line << " " << k << " " << Protocol::FormatNumber(v);
+			line << "/\n";
+			if (!d.empty() && d.back() != '\n') d += "\n";
+			return d + line.str();
+		}
+
+		std::string WithTotemPort(const std::string& port_map, double rate_hz) {
+			std::ostringstream line;
+			line << "P: P_A lmk totem SIM \"totem sensor\" 1 rate_hz " << Protocol::FormatNumber(rate_hz) << "/\n";
+			std::string p = port_map;
+			if (!p.empty() && p.back() != '\n') p += "\n";
+			return p + line.str();
+		}
+
 		// --- timing ------------------------------------------------------------------------------
 
 		void TimedAllocator::Bind(const Algorithms::AllocatorContext& ctx) {
@@ -180,11 +202,16 @@ namespace MRS {
 				definition = WithRanging(definition, c.ranging_noise);
 				port_map = WithRangingPort(port_map);
 			}
+			if (!c.totem_sensor.empty()) {
+				definition = WithTotemSensor(definition, c.totem_sensor);
+				port_map = WithTotemPort(port_map, c.totem_rate_hz);
+			}
 			const auto map = Port::PortMap::Parse(port_map);
 			robot = Device::BuildRobot(definition, devices, sim, &map);
 			Robot::ControllerConfig cc;
 			cc.safety.repulsion_lead = c.repulsion_lead;
 			cc.recharge = c.recharge;
+			cc.world.totem = c.totem;
 			cc.robot = "r" + std::to_string(id);
 			cc.robot_id = id;
 			ctl = std::make_unique<Robot::RobotController>(robot, library, functions, cc);
@@ -213,6 +240,7 @@ namespace MRS {
 				robots.back()->sim.sling_length_open = c.sling_length + 0.1;
 				robots.back()->sim.pads = c.pads;
 				robots.back()->sim.charge_w = c.charge_w;
+				robots.back()->sim.totems = c.totems;
 			}
 			for (auto& r : robots)  // every robot is a peer of every other, for the ranging sensor
 				for (auto& q : robots)

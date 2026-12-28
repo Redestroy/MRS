@@ -1,0 +1,17 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type": "Feature", "id": "T1", "geometry": {"type": "Point", "coordinates": [24.105364327, 56.949779599, 0]},
+     "properties": {"type": "power_pole", "position_sigma": {"h": 0.5, "v": 0.5}, "reference_point": "base_centre",
+                    "shape_model": {"file": "models/pole_10m.stl", "height_m": 10, "diameter_m": 0.3, "symmetry": "axial"},
+                    "detectable_by": {"camera": {"range_m": 120}}, "last_verified": "2026-09-17"}},
+    {"type": "Feature", "id": "T2", "geometry": {"type": "Point", "coordinates": [24.106678929, 56.949330593, 0]},
+     "properties": {"type": "power_pole", "position_sigma": {"h": 0.5, "v": 0.5}, "reference_point": "base_centre",
+                    "shape_model": {"file": "models/pole_10m.stl", "height_m": 10, "diameter_m": 0.3, "symmetry": "axial"},
+                    "detectable_by": {"camera": {"range_m": 120}}, "last_verified": "2026-09-17"}},
+    {"type": "Feature", "id": "T3", "geometry": {"type": "Point", "coordinates": [24.108157897, 56.949824464, 0]},
+     "properties": {"type": "mast", "position_sigma": {"h": 1.0, "v": 1.0}, "reference_point": "base_centre",
+                    "shape_model": {"file": "models/mast_30m.stl", "height_m": 30, "symmetry": "axial"},
+                    "detectable_by": {"camera": {"range_m": 200}}, "last_verified": "2025-06-01"}}
+  ]
+}

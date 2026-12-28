@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -171,6 +172,165 @@ namespace MRS {
 				webots::Robot& robot_;
 				webots::Camera* camera_;
 				std::string prefix_;
+			};
+
+			// An inertial unit that other ports share (the flight controller's attitude, ranging, the
+			// totem camera) keeps its fastest sampling period: enable() with a slower one would make
+			// the attitude loop run on samples up to 1/rate_hz old, which flips the Mavic.
+			void EnableShared(webots::InertialUnit* imu, int period_ms) {
+				const int current = imu->getSamplingPeriod();
+				if (current <= 0 || period_ms < current) imu->enable(period_ms);
+			}
+
+			// R = Rz(yaw) Ry(pitch) Rx(roll), body to world, from an inertial unit's roll, pitch and yaw.
+			void BodyToWorld(const double* rpy, double R[9]) {
+				const double cr = std::cos(rpy[0]), sr = std::sin(rpy[0]), cp = std::cos(rpy[1]), sp = std::sin(rpy[1]), cy = std::cos(rpy[2]),
+				             sy = std::sin(rpy[2]);
+				const double M[9] = {cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr, sy * cp, sy * sp * sr + cy * cr,
+				                     sy * sp * cr - cy * sr, -sp, cp * sr, cp * cr};
+				for (int k = 0; k < 9; ++k) R[k] = M[k];
+			}
+
+			// The totem sensor on a Webots camera with Recognition (spec 19 §8.4): every recognized
+			// object whose model is "<type>" or "<type>:<id>" becomes a V_LMK record line, the
+			// direction turned into ENU with the inertial unit and the camera's mounting tilt.
+			// The camera frame is x forward, y left, z up; `tilt` (rad) is the mount's rotation about
+			// the body's y axis (1.5708: looking straight down). Webots recognition is exact, so the
+			// noise is added here: uniform noise_range_m and noise_dir (rad). report_id 0 drops ids.
+			class TotemCameraPort : public SampledPort {
+			public:
+				TotemCameraPort(P::PortAssignment a, webots::Robot& robot, int period_ms, webots::Camera* camera, webots::InertialUnit* imu)
+				    : SampledPort(std::move(a), robot, period_ms), camera_(camera), imu_(imu) {
+					const auto& p = Assignment().params;
+					camera_->enable(period_ms);
+					if (camera_->hasRecognition()) camera_->recognitionEnable(period_ms);
+					tilt_ = p.Num("tilt", 1.5707963267948966);
+					range_ = p.Num("range_m", 1e9);
+					ids_ = p.Num("report_id", 1.0) > 0.5;
+					noise_r_ = p.Num("noise_range_m", 0.0);
+					noise_d_ = p.Num("noise_dir", 0.0);
+					seed_ = static_cast<unsigned>(p.Num("seed", 1.0));
+				}
+
+				// Observed once per new camera frame, not on a timer of its own: the recognition
+				// positions are those of the frame, and the attitude that turns them into ENU must be
+				// that of the same step. A timer out of phase with the camera paired a frame up to one
+				// period old with the current attitude and stamp, which shook the totem pose apart in
+				// flight (Webots run 3, GNSS outage).
+				std::optional<std::string> Receive() override {
+					if (NewFrame()) Observe();
+					if (lines_.empty()) return std::nullopt;
+					auto out = lines_.front();
+					lines_.pop_front();
+					return out;
+				}
+
+			private:
+				bool NewFrame() {
+					if (!camera_->hasRecognition()) return false;
+					const int n = camera_->getRecognitionNumberOfObjects();
+					const webots::CameraRecognitionObject* objects = camera_->getRecognitionObjects();
+					std::vector<double> sig;
+					for (int k = 0; k < n && objects; ++k)
+						for (int i = 0; i < 3; ++i) sig.push_back(objects[k].position[i]);
+					if (sig == last_) return false;
+					last_ = std::move(sig);
+					return !last_.empty();
+				}
+
+				double Noise() {  // uniform in [-1, 1]
+					seed_ = seed_ * 1664525u + 1013904223u;
+					return (seed_ >> 8) / 8388608.0 - 1.0;
+				}
+
+				void Observe() {
+					if (!camera_->hasRecognition()) return;
+					const double* rpy = imu_->getRollPitchYaw();
+					if (!rpy || !std::isfinite(rpy[0])) return;
+					double R[9];
+					BodyToWorld(rpy, R);
+					const double ct = std::cos(tilt_), st = std::sin(tilt_);
+					const double t = robot_.getTime();
+					const int n = camera_->getRecognitionNumberOfObjects();
+					const webots::CameraRecognitionObject* objects = camera_->getRecognitionObjects();
+					for (int k = 0; k < n && objects; ++k) {
+						const auto& o = objects[k];
+						std::string type = o.model ? o.model : "", id = "_";
+						if (type.empty()) continue;
+						const auto colon = type.find(':');
+						if (colon != std::string::npos) {
+							if (ids_) id = type.substr(colon + 1);
+							type = type.substr(0, colon);
+						}
+						// Camera to body: Ry(tilt). Body to world: R.
+						const double c[3] = {o.position[0], o.position[1], o.position[2]};
+						const double b[3] = {ct * c[0] + st * c[2], c[1], -st * c[0] + ct * c[2]};
+						double d[3];
+						for (int i = 0; i < 3; ++i) d[i] = R[3 * i] * b[0] + R[3 * i + 1] * b[1] + R[3 * i + 2] * b[2];
+						const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+						if (r < 1e-6 || r > range_) continue;
+						double az = std::atan2(d[0], d[1]);  // clockwise from north
+						if (az < 0) az += 2 * 3.14159265358979323846;
+						const double el = std::asin(std::clamp(d[2] / r, -1.0, 1.0));
+						const double rr = r + noise_r_ * Noise(), aa = az + noise_d_ * Noise(), ee = el + noise_d_ * Noise();
+						const double s_r = std::max(0.05, noise_r_ / std::sqrt(3.0)), s_d = std::max(0.001, noise_d_ / std::sqrt(3.0));
+						std::ostringstream line;
+						line.precision(10);
+						line << "V: V_LMK " << t << " " << type << " " << id << " " << aa << " " << ee << " " << rr << " " << s_d << " " << s_d << " " << s_r
+						     << " 0/\n";
+						lines_.push_back(line.str());
+					}
+				}
+
+				webots::Camera* camera_;
+				webots::InertialUnit* imu_;
+				double tilt_, range_, noise_r_, noise_d_;
+				bool ids_;
+				unsigned seed_;
+				std::deque<std::string> lines_;
+				std::vector<double> last_;
+			};
+
+			// GNSS with simulated faults (spec 19 §8.4): bias_e/bias_n (m), drift_e/drift_n (m/s from
+			// t = 0) and an outage window outage_start..outage_end (s) with no fix. In WGS84 frame the
+			// metres are turned into degrees on the WGS84 equatorial radius (enough for metres).
+			class GpsPort : public SampledPort {
+			public:
+				GpsPort(P::PortAssignment a, webots::Robot& robot, int period_ms, webots::GPS* gps, bool wgs84)
+				    : SampledPort(std::move(a), robot, period_ms), gps_(gps), wgs84_(wgs84) {
+					const auto& p = Assignment().params;
+					be_ = p.Num("bias_e", 0.0);
+					bn_ = p.Num("bias_n", 0.0);
+					de_ = p.Num("drift_e", 0.0);
+					dn_ = p.Num("drift_n", 0.0);
+					o0_ = p.Num("outage_start", -1.0);
+					o1_ = p.Num("outage_end", -1.0);
+				}
+				bool Read(std::vector<double>& values) override {
+					if (!Due()) return false;
+					const double t = robot_.getTime();
+					if (o0_ >= 0 && t >= o0_ && t < o1_) return false;
+					const double* v = gps_->getValues();
+					if (!v) return false;
+					values.assign(v, v + 3);
+					for (double x : values)
+						if (!std::isfinite(x)) return false;
+					const double e = be_ + de_ * t, n = bn_ + dn_ * t;
+					if (wgs84_) {
+						const double rad = 180.0 / 3.14159265358979323846, a = 6378137.0;
+						values[0] += n / a * rad;
+						values[1] += e / (a * std::cos(values[0] / rad)) * rad;
+					} else {
+						values[0] += e;
+						values[1] += n;
+					}
+					return true;
+				}
+
+			private:
+				webots::GPS* gps_;
+				bool wgs84_;
+				double be_, bn_, de_, dn_, o0_, o1_;
 			};
 
 			// Payload latch: reads 1 while locked to a package, a write of 0 unlocks, 1 locks.
@@ -542,7 +702,7 @@ namespace MRS {
 			if (a.address == "ranging") {
 				webots::Device* imu = robot_.getDevice(a.params.Text("inertial", "inertial unit"));
 				if (!imu || imu->getNodeType() != webots::Node::INERTIAL_UNIT) return nullptr;
-				static_cast<webots::InertialUnit*>(imu)->enable(period);
+				EnableShared(static_cast<webots::InertialUnit*>(imu), period);
 				return std::make_unique<RangingPort>(a, robot_, period, static_cast<webots::InertialUnit*>(imu), bearings_);
 			}
 			if (a.address == "tag reader") {
@@ -565,10 +725,10 @@ namespace MRS {
 				const std::string frame = a.params.Text("frame", "wgs84");
 				if (wgs84 != (frame == "wgs84")) return nullptr;  // the world's gpsCoordinateSystem differs from the node's frame
 				gps->enable(period);
-				return std::make_unique<VectorPort>(a, robot_, period, d, [](webots::Device* x) { return static_cast<webots::GPS*>(x)->getValues(); }, 3);
+				return std::make_unique<GpsPort>(a, robot_, period, gps, wgs84);
 			}
 			case webots::Node::INERTIAL_UNIT:
-				static_cast<webots::InertialUnit*>(d)->enable(period);
+				EnableShared(static_cast<webots::InertialUnit*>(d), period);
 				return std::make_unique<VectorPort>(a, robot_, period, d,
 				                                    [](webots::Device* x) { return static_cast<webots::InertialUnit*>(x)->getRollPitchYaw(); }, 3);
 			case webots::Node::GYRO:
@@ -590,7 +750,14 @@ namespace MRS {
 			case webots::Node::LED: return std::make_unique<LedPort>(a, static_cast<webots::LED*>(d));
 			case webots::Node::EMITTER: return std::make_unique<EmitterPort>(a, static_cast<webots::Emitter*>(d));
 			case webots::Node::RECEIVER: return std::make_unique<ReceiverPort>(a, static_cast<webots::Receiver*>(d), period, robot_, bearings_);
-			case webots::Node::CAMERA: return std::make_unique<CameraPort>(a, robot_, static_cast<webots::Camera*>(d), period);
+			case webots::Node::CAMERA:
+				if (a.params.Text("mode", "") == "totem") {
+					webots::Device* imu = robot_.getDevice(a.params.Text("inertial", "inertial unit"));
+					if (!imu || imu->getNodeType() != webots::Node::INERTIAL_UNIT) return nullptr;
+					EnableShared(static_cast<webots::InertialUnit*>(imu), period);
+					return std::make_unique<TotemCameraPort>(a, robot_, period, static_cast<webots::Camera*>(d), static_cast<webots::InertialUnit*>(imu));
+				}
+				return std::make_unique<CameraPort>(a, robot_, static_cast<webots::Camera*>(d), period);
 			case webots::Node::CONNECTOR: return std::make_unique<ConnectorPort>(a, static_cast<webots::Connector*>(d), period);
 			default: return nullptr;
 			}

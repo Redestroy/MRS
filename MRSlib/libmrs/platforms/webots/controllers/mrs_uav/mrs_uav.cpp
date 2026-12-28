@@ -2,6 +2,7 @@
 //
 // Usage (controllerArgs): <robot id> [rta|rta-x|sta|cbba|ldta2] [definition.mrsd] [ports.mrsp] [behaviours.mrsb]
 //                         [--zones zones.csv] [--pad ID,X,Y,HOLD_X,HOLD_Y] [--drop-area X,Y,R] [--relay]
+//                         [--totems overlay.csv]
 // Defaults: open MRS-RTA and mavic_webots.mrsd, mavic_webots.mrsp, uav_behaviours.mrsb next to the
 // controller. The definition's head node id is replaced by <robot id>. The mission header and the
 // tasks come from the issuer (mrs_issuer) over the radio; the robot waits on the ground until the
@@ -13,6 +14,9 @@
 // Charger at the pad charges the battery); --drop-area (repeatable) allows intermediate drops
 // (§7); --relay sends on what the robot hears (§6.2). The sling's tag reader needs the Mavic's
 // supervisor field TRUE.
+//
+// Totem missions (spec 19): --totems reads the robot-side overlay written by mrs_totem
+// (id,type,x,y,z,sigma_h); the robot needs a totem sensor (mavic_totem_webots.mrsd).
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -32,6 +36,7 @@
 #include "mrs/device/uav/UavDevices.h"
 #include "mrs/platform/WebotsPlatform.h"
 #include "mrs/robot/RobotController.h"
+#include "mrs/world/Totems.h"
 
 using namespace MRS;
 
@@ -75,6 +80,7 @@ int main(int argc, char** argv) {
 	std::vector<std::string> pos;
 	Algorithms::MrsConfig mrs;
 	bool recharge = false;
+	std::vector<Environment::TotemMapEntry> totems;
 	try {
 		for (int k = 1; k < argc; ++k) {
 			const std::string a = argv[k];
@@ -114,6 +120,8 @@ int main(int argc, char** argv) {
 				z.pad = true;
 				mrs.zones.push_back(z);
 				recharge = true;
+			} else if (a == "--totems") {
+				totems = Environment::ParseTotemCsv(ReadFile(v));
 			} else if (a == "--drop-area") {
 				const auto n = Numbers(v);
 				if (n.size() != 3) throw std::runtime_error("--drop-area expects X,Y,R");
@@ -158,6 +166,7 @@ int main(int argc, char** argv) {
 		config.robot = "r" + std::to_string(id);
 		config.robot_id = id;
 		config.recharge = recharge;
+		config.world.totem.map = totems;
 		Robot::RobotController controller(robot, library, functions, config);
 		std::ofstream journal("r" + std::to_string(id) + ".mrsj", std::ios::binary | std::ios::app);
 		controller.SetJournal(&journal);
@@ -178,10 +187,19 @@ int main(int argc, char** argv) {
 		Algorithms::MrsLayer layer(controller, transport, functions, std::move(allocator), mrs);
 
 		std::string last, last_stack;
-		double next_status = 0.0;
+		double next_status = 0.0, next_debug = 0.0;
+		const bool totem_debug = std::getenv("MRS_TOTEM_DEBUG") != nullptr;
 		while (platform.Step()) {
 			const double t = platform.Time();
 			layer.Tick(t);
+			if (totem_debug && t >= next_debug) {  // MRS_TOTEM_DEBUG: the position estimate every 0.1 s
+				next_debug = t + 0.1;
+				const auto& w = controller.World();
+				auto g = [&](const char* f) { return w.Scalar(f, t).value_or(-999.0); };
+				std::printf("totem %.3f %s %.3f %.3f %.3f vel %.3f %.3f %.3f att %.4f %.4f %.4f matched %.0f rejected %.0f\n", t,
+				            w.SelectedSource("pose.enu").c_str(), g("pose.enu.x"), g("pose.enu.y"), g("pose.enu.z"), g("vel.enu.x"), g("vel.enu.y"),
+				            g("vel.enu.z"), g("att.roll"), g("att.pitch"), g("att.yaw"), g("totem.matched"), g("totem.rejected"));
+			}
 			if (t >= next_status) {  // a status line every 5 s, to see what the robot hears
 				next_status = t + 5.0;
 				const auto& m = layer.Messages().Stats();
@@ -189,6 +207,12 @@ int main(int argc, char** argv) {
 				            layer.Messages().Mission().c_str(), m.received, m.dropped_parse, m.dropped_mission, layer.Stats().tasks_received,
 				            static_cast<int>(controller.TasksBlocked()), static_cast<int>(controller.Stopped()));
 				const auto& w = controller.World();
+				if (!totems.empty()) {
+					auto g = [&](const char* f) { return w.Scalar(f, t).value_or(-999.0); };
+					std::printf("%8.2f r%d pose (%.1f, %.1f, %.1f) from %s, totems matched %.0f rejected %.0f\n", t, id, g("pose.enu.x"), g("pose.enu.y"),
+					            g("pose.enu.z"), w.SelectedSource("pose.enu").c_str(), w.Scalar("totem.matched", t).value_or(0.0),
+					            w.Scalar("totem.rejected", t).value_or(0.0));
+				}
 				if (w.Bool("payload.held", t).value_or(false)) {
 					auto g = [&](const char* f) { return w.Scalar(f, t).value_or(-999.0); };
 					std::printf("%8.2f r%d package %.0f at (%.1f, %.1f, %.1f) goal (%.1f, %.1f, %.1f) load %.2f kg at_dest %d\n", t, id, g("payload.id"),

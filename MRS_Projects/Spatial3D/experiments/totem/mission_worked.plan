@@ -1,0 +1,14 @@
+{
+  "fileType": "Plan", "version": 1, "groundStation": "QGroundControl",
+  "geoFence": {"circles": [], "polygons": [], "version": 2},
+  "rallyPoints": {"points": [], "version": 2},
+  "mission": {
+    "version": 2, "firmwareType": 12, "vehicleType": 2, "cruiseSpeed": 15, "hoverSpeed": 5, "globalPlanAltitudeMode": 1,
+    "plannedHomePosition": [56.9496, 24.1052, 10],
+    "items": [
+      {"type": "SimpleItem", "autoContinue": true, "command": 22, "doJumpId": 1, "frame": 3, "params": [0, 0, 0, null, 0, 0, 20], "Altitude": 20, "AltitudeMode": 1, "AMSLAltAboveTerrain": null},
+      {"type": "SimpleItem", "autoContinue": true, "command": 16, "doJumpId": 2, "frame": 3, "params": [0, 0, 0, null, 56.949600000, 24.105200000, 20], "Altitude": 20, "AltitudeMode": 1, "AMSLAltAboveTerrain": null},
+      {"type": "SimpleItem", "autoContinue": true, "command": 16, "doJumpId": 3, "frame": 3, "params": [3, 0, 0, null, 56.949599957, 24.108486533, 20], "Altitude": 20, "AltitudeMode": 1, "AMSLAltAboveTerrain": null}
+    ]
+  }
+}

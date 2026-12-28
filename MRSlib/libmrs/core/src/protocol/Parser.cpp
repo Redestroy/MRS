@@ -642,6 +642,12 @@ namespace MRS {
 				} else if (code == "V_FLD") {
 					c.Id();
 					c.Num();
+				} else if (code == "V_LMK") {
+					// type, totem (_ when unknown), azimuth, elevation, range, their sigmas (-1: not
+					// measured), fused (spec 19 §6.1)
+					c.Id();
+					c.Id();
+					c.Nums(7);
 				}
 			}
 
@@ -816,7 +822,7 @@ namespace MRS {
 					for (const auto& info : Device::ActionRegistry()) s.codes[info.code] = ActionSlots;
 					add({"F_K", "F_L", "F_X", "F_S", "F_P", "F_C"}, FunctionSlots);
 					add({"V_GEO", "V_POS3", "V_VEL3", "V_ATT", "V_RATE", "V_ACC", "V_BARO", "V_MAG", "V_RNG", "V_BAT",
-					     "V_PEER", "V_REL3", "V_DET", "V_P2", "V_PAY", "V_FLD", "V_TAG", "V_SLG"}, ViewSlots);
+					     "V_PEER", "V_REL3", "V_DET", "V_P2", "V_PAY", "V_FLD", "V_TAG", "V_SLG", "V_LMK"}, ViewSlots);
 					add({"D_H", "D_J", "D_X", "D_S", "D_A", "D_C", "D_M"}, DeviceSlots);
 					add({"P_R", "P_A"}, PortSlots);
 					add({"K_A", "K_V", "K_M", "K_Q"}, CapabilitySlots);
