@@ -190,8 +190,12 @@ namespace MRS {
 						w.SetBool("payload.at_dest", false, t, "sling");
 						return;
 					}
-					const double dx = RawScalar(w, "payload.dest.x", *px), dy = RawScalar(w, "payload.dest.y", *py);
-					const double dz = RawScalar(w, "payload.dest.z", 0.0);
+					// A planned intermediate drop (spec 18 §7) replaces the destination for this flight.
+					const bool leg = w.Scalar("payload.leg.x", t).has_value();
+					const double dx = leg ? RawScalar(w, "payload.leg.x", *px) : RawScalar(w, "payload.dest.x", *px);
+					const double dy = leg ? RawScalar(w, "payload.leg.y", *py) : RawScalar(w, "payload.dest.y", *py);
+					const double dz = leg ? RawScalar(w, "payload.leg.z", 0.0) : RawScalar(w, "payload.dest.z", 0.0);
+					if (leg) via_done_ = true;  // straight to the drop area
 					const double to_dest = std::hypot(dx - *px, dy - *py);
 					const double gz = dz + RawScalar(w, "sling.length", 2.0) + c_.approach + 0.5;
 					const double pz = w.Scalar("pose.enu.z", t).value_or(gz);
@@ -299,6 +303,12 @@ namespace MRS {
 				std::vector<std::string> Provides() const override { return {"acc.enu"}; }
 				std::vector<Offer> Offers() const override { return {{"vel.enu", "kinematics"}}; }
 				void Tick(Worldview& w, double) override {
+					// A change of position source starts over: the jump between two sources is no motion.
+					const std::string source = w.SelectedSource("pose.enu");
+					if (source != source_) {
+						source_ = source;
+						samples_ = 0;
+					}
 					const double stamp = StampOf(w, "pose.enu.x");
 					if (stamp < 0.0 || stamp <= last_) return;
 					const double z[3] = {RawScalar(w, "pose.enu.x", 0), RawScalar(w, "pose.enu.y", 0), RawScalar(w, "pose.enu.z", 0)};
@@ -335,6 +345,7 @@ namespace MRS {
 				double x_[3] = {0, 0, 0}, v_[3] = {0, 0, 0}, a_[3] = {0, 0, 0};
 				int samples_ = 0;
 				double last_ = -1.0;
+				std::string source_;
 			};
 
 			// A velocity source that estimates it itself, such as an autopilot's EKF (spec 14 §5).
@@ -575,15 +586,16 @@ namespace MRS {
 			p.push_back(std::make_unique<RelativePositionProcessor>());
 			p.push_back(std::make_unique<WorldviewSyncProcessor>());
 			p.push_back(std::make_unique<RepulsionProcessor>(c));
+			p.push_back(MakeTotemProcessor(c.totem));
 			return p;
 		}
 
 		void SetUavSourceOrders(Worldview& w) {
-			w.SetSourceOrder("pose.enu", {"gnss", "local"});
+			w.SetSourceOrder("pose.enu", {"gnss", "local", "totem"});
 			w.SetSourceOrder("alt.amsl", {"baro", "gnss", "local"});
 			w.SetSourceOrder("alt.agl", {"range", "amsl"});
 			w.SetSourceOrder("heading", {"compass", "attitude"});
-			w.SetSourceOrder("vel.enu", {"nav", "kinematics"});
+			w.SetSourceOrder("vel.enu", {"nav", "totem", "kinematics"});
 		}
 
 		void ApplyMissionHeader(const Protocol::Record& h, std::int64_t robot_id, Worldview& w, double t) {

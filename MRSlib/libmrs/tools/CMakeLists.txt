@@ -18,3 +18,6 @@ target_link_libraries(mrs_generate PRIVATE mrs_generators mrs_warnings)
 if(MRS_BUILD_VIEWER)
 	add_subdirectory(dot_viewer)
 endif()
+
+# Totem-referenced missions to MRS tasks (spec 19).
+add_subdirectory(mrs_totem)

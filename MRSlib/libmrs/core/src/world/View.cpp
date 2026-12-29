@@ -17,6 +17,10 @@ namespace MRS {
 			} else if (view.code == "V_REL3") {
 				rec.fields.push_back(Field::MakeInt(static_cast<std::int64_t>(view.values.at(0))));
 				for (std::size_t k = 1; k < view.values.size(); ++k) rec.fields.push_back(Field::MakeNum(view.values[k]));
+			} else if (view.code == "V_LMK") {
+				rec.fields.push_back(Field::MakeText(FieldType::Id, view.text));
+				rec.fields.push_back(Field::MakeText(FieldType::Id, view.label.empty() ? "_" : view.label));
+				for (double v : view.values) rec.fields.push_back(Field::MakeNum(v));
 			} else if (view.code == "V_DET" || view.code == "V_FLD") {
 				rec.fields.push_back(Field::MakeText(FieldType::Id, view.text));
 				for (double v : view.values) rec.fields.push_back(Field::MakeNum(v));
@@ -37,6 +41,9 @@ namespace MRS {
 				case FieldType::Num: v.values.push_back(f.n); break;
 				case FieldType::Int: v.values.push_back(static_cast<double>(f.i)); break;
 				case FieldType::Id:
+					if (v.code == "V_LMK" && !v.text.empty()) v.label = f.s;
+					else v.text = f.s;
+					break;
 				case FieldType::TaskId:
 				case FieldType::Str: v.text = f.s; break;
 				default: break;

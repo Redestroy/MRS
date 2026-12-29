@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "mrs/BuildError.h"
+#include "mrs/protocol/Parser.h"
 
 namespace MRS {
 	namespace Device {
@@ -118,6 +119,29 @@ namespace MRS {
 				Port::Port* port = GetPort("ranging");
 				if (!port || !port->Read(v)) return;
 				for (std::size_t k = 0; k + 3 < v.size(); k += 4) out.push_back({"V_REL3", t, {v[k], v[k + 1], v[k + 2], v[k + 3]}, {}, {}});
+			}
+
+			void TotemSensor::OnConfigure() {
+				Declare(Capability::ViewOf("V_LMK"));
+				Params port = RateParams();
+				for (const char* key : {"range_m", "noise_range_m", "noise_dir", "elevation_min", "elevation_max", "report_id", "miss", "latency_s",
+				                        "rate_hz"})
+					if (GetParams().Has(key) && !port.Has(key)) port.Add(key, NumValue(GetParams().Num(key, 0.0)));
+				DeclarePort("totem", PortTypeOf(GetParams()), Required(GetParams(), "device"), true, port);
+			}
+
+			void TotemSensor::Sample(double, std::vector<View>& out) {
+				Port::Port* port = GetPort("totem");
+				if (!port) return;
+				for (int k = 0; k < 256; ++k) {
+					auto line = port->Receive();
+					if (!line) break;
+					auto parsed = Protocol::Parse(*line);
+					if (!parsed.Ok()) continue;  // a malformed observation is dropped (spec 01 §5)
+					for (const auto& r : parsed.document.records)
+						if (r.code == "V_LMK")
+							if (auto v = Environment::ViewFromRecord(r)) out.push_back(*v);
+				}
 			}
 
 			double Compass::Heading(double north_x, double north_y) {
@@ -415,7 +439,7 @@ namespace MRS {
 				}
 
 				Params fp;
-				Pass(p, fp, {"max_climb", "max_speed_xy", "hover_speed", "max_motor", "max_tilt", "max_yaw_rate", "kp_pos", "kp_vel",
+				Pass(p, fp, {"max_climb", "max_descent", "max_speed_xy", "hover_speed", "max_motor", "max_tilt", "max_yaw_rate", "kp_pos", "kp_vel",
 				             "ki_vel", "kv", "ki_z", "kp_yaw", "kr", "kp_att", "kd_att", "setpoint_timeout", "takeoff_tol", "state_timeout"});
 				const std::string fcu_key = registry.Has("fcu." + platform) ? "fcu." + platform : "fcu.default";
 				Pass(p, fp, {"port", "guided", "arm_timeout"});
@@ -442,6 +466,8 @@ namespace MRS {
 				r.Register<Gnss>("gnss.webots", {{"device", StrValue("gps")}});
 				r.Register<Compass>("compass.webots", {{"device", StrValue("compass")}});
 				r.Register<Ranging>("ranging.webots", {{"device", StrValue("ranging")}});
+				r.Register<TotemSensor>("totem.sim", {{"device", StrValue("totem sensor")}});
+				r.Register<TotemSensor>("totem.webots", {{"device", StrValue("totem camera")}});
 				r.Register<Barometer>("baro.webots", {{"device", StrValue("altimeter")}});
 				r.Register<LedArray>("led.webots", {{"device", StrValue("front left led")}, {"device", StrValue("front right led")}});
 				r.Register<Battery>("battery.webots", {{"device", StrValue("battery")}, {"voltage", NumValue(11.55)}});

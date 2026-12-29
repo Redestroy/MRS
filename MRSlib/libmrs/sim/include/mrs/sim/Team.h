@@ -90,6 +90,11 @@ namespace MRS {
 		// The definition and port map with a ranging sensor (spec 15 §3.1) added under the frame joint.
 		std::string WithRanging(const std::string& definition, double noise_m, double range_m = 30.0);
 		std::string WithRangingPort(const std::string& port_map, double rate_hz = 10.0);
+		// The definition and port map with a totem sensor (spec 19 §8.1) under the frame joint;
+		// `params` are its device parameters (range_m, noise_range_m, noise_dir, elevation_min,
+		// elevation_max, report_id, miss, latency_s).
+		std::string WithTotemSensor(const std::string& definition, const std::map<std::string, double>& params);
+		std::string WithTotemPort(const std::string& port_map, double rate_hz = 2.0);
 
 		using AllocatorFactory = std::function<std::unique_ptr<Algorithms::IAllocator>(int id)>;
 
@@ -112,6 +117,12 @@ namespace MRS {
 			std::vector<std::array<double, 3>> pads;       // charging pads (spec 18 §3.5)
 			double charge_w = 200.0;
 			bool recharge = false;                         // robots recharge at pads instead of a swap
+			// Totem navigation (spec 19 §8): the landmarks as they really are, the robots' totem
+			// sensor (none when totem_sensor is empty) and their processor settings and overlay.
+			const std::vector<SimTotem>* totems = nullptr;
+			std::map<std::string, double> totem_sensor;    // device parameters; empty: no sensor
+			double totem_rate_hz = 2.0;
+			Environment::TotemConfig totem;
 		};
 
 		// Times Select of the allocator it wraps (the decision time of spec 10 §5).
