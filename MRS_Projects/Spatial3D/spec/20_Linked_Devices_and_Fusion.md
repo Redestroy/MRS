@@ -205,7 +205,7 @@ public:
 ```
 
 * **To tasks it is one actuator.** Its capability is the setpoint action (`A_MOT` for a wheel speed loop, `A_GMB` for a gimbal angle loop, or an extension code, spec 02 §4.6). Its children are hidden from dispatch (§5.6).
-* **Feedback selection** (JB 2027-01-02). The `feedback` parameter names the feedback child. When that child is a `FusedSensor`, the default feedback is its fused value. When the child returns several values (a channel list, §5.7), `feedback` names the channel: `feedback imu.rate`; a child with several channels and no channel named is a build error.
+* **Feedback selection** (JB 2027-01-02). The `feedback` parameter names the feedback node. When it is a `FusedSensor`, the default feedback is its fused value. When it is a complex sensor (§5.7), `feedback` names the child by its scoped name: `feedback imu.rate`; naming a complex sensor that has several children and no fused value is a build error.
 * **After the endpoint.** The fast loop runs while the task or behaviour that set the setpoint is active. When the task ends, the linked device's driver decides what follows (by default it keeps holding the last setpoint, as the fcu does between tasks); no task-level binding keeps it running.
 * **Reply.** `report accept` (default): `DONE` when the setpoint is stored, as the fcu does for position setpoints. `report reached`: `RUNNING` until `error ≤ tol` for `dwell` s, then `DONE`; `FAILED` with `TIMEOUT` after `reach_timeout` s if set.
 * **One reader of the sensor.** The sensor block does not sample a linked device's feedback child. The device samples it in each fast step, uses the newest sample, and passes **every** sample up as a batch (§6) at the next world update. The world sees the same data it saw in stage A, and the two loops never compete for samples.
@@ -215,7 +215,7 @@ public:
 
 A complex device whose children are sensors measuring one quantity.
 
-* It samples its children and adds each sample to its fusor. It keeps the **reference value**, `Reference(t)` → `Estimate`, which a `LinkedDevice` in the same tree reads directly (parameter `feedback <fusor name>`), at fast-loop speed. The fused value is the default feedback; a raw child can still be named as a channel (`feedback att_fusor.imu`).
+* It samples its children and adds each sample to its fusor. It keeps the **reference value**, `Reference(t)` → `Estimate`, which a `LinkedDevice` in the same tree reads directly (parameter `feedback <fusor name>`), at fast-loop speed. The fused value is the default feedback; a raw child can still be named by its scoped name (`feedback att_fusor.imu`).
 * At each world update it passes up **both** the raw views of every child (their normal codes, as batches) and the fused estimate as `V_FUS` (new, §6.3: quantity path in `text`, value and variance in the slots). A generic `FusedViewProcessor` offers `V_FUS` as source `fused` of that path: the same field and source as stage A (§4.2).
 * A child that fails (spec 05 §7 health) is left out of the estimate; the estimate is invalid when the fusor has no fresh input. Reading an invalid reference is a missing feedback for the linked device (§5.6).
 
@@ -264,28 +264,53 @@ A linked device's fast commands bypass the safety supervisor (spec 08 §5), so t
 * **Pause (spec 08 §3.1b).** `OnPause`: set the setpoint to `HoldSetpoint(feedback)` and keep the fast loop running, so it holds where it is. `OnResume`: restore the task's setpoint. A linked device or group is `HIGH` risk when any child actuator is, and must return true from `HandlesPause()`.
 * **Withdrawn task** (`OnTaskWithdrawn`): hold, as on pause. **Safe**: call `Safe` on the output child (a group: on every member) and stop the loop.
 
-### 5.7 Sensors with several return values: channels, not a group
+### 5.7 Sensors with several return values: complex sensor with simple children
 
-JB asked (2027-01-02) whether a sensor with several return values should be treated as a sensor group. Many sensors are like that: the IMU gives attitude, body rates and, with an accelerometer, acceleration (`V_ATT`, `V_RATE`, `V_ACC`); GNSS gives position and, on some receivers, velocity; the sling gives load and tag.
+JB asked (2027-01-02) which representation is simpler for similar capability: **(A)** the abstract sensor node augmented with channels, or **(B)** a complex sensor node with an array of simple sensor nodes, each simple node reading only its sensed value and pointing to the shared state of the complex device. Assessed against spatial-3d b89b9131 and the layers port → specific device driver → abstract device driver → world and robot controller.
 
-**Recommendation: one sensor with named channels. A group is for several devices.**
+#### 5.7.1 What the code does today
 
-| | One sensor, several channels | Sensor group |
+* **Multi-value sensors are single nodes.** `Imu` declares `V_ATT`, `V_RATE` and optionally `V_ACC`, and owns three ports (`inertial`, `gyro`, `accelerometer`), which on Webots are three separate devices. `SlingTag` gives `V_PAY` and `V_TAG` from one reading. This is option A without channel names.
+* **Shared-state children already exist.** `payload.*` expands to `latch` and `cargo`; `cargo` has no port and reads the latch through a pointer set in `Expand`. `sling.*` expands to `hook`, `load` and `tag`; the hook reads the tag. This is option B's pattern, used today for actuator/sensor pairs.
+* **Scoped names** (spec 16 §5) already name children `parent.child`, so B gives `imu.rate` as a node name with no new addressing.
+* **Health is per (sensor node, view code)** (`SensorHealth`), but a **fault is per node**: `CheckSensorFaults` records the node, and `NarrowProfile` drops every view code that only faulty nodes give. A stuck gyro therefore also removes attitude today.
+* **Availability is per node and built once.** It propagates through `DependsOn` to a fixed point at build time (the fcu needs its motors). A complex device is not in any block at run time: it is not sampled, not updated, and has no state of its own. Its children's availability does not reach it.
+* **Ports**: one port requirement belongs to one node; a node is unavailable when any of its required ports is missing. The Webots inertial unit is already shared by several ports (`EnableShared`).
+
+#### 5.7.2 Comparison
+
+| | (A) Channels on the abstract sensor | (B) Complex sensor + simple children |
 |---|---|---|
-| Devices | one device, one port | several devices, each with its own port |
-| Sample clock | one: every channel has the same stamp | one per member |
-| Health (spec 05 §7) | one state: a dead port kills every channel | per member: one can fail alone |
-| Identity (spec 16) | one identity | one per member |
-| Example | IMU (attitude + rates), GNSS (position + velocity) | two GNSS antennas; IMU + magnetometer + barometer on separate buses |
-| In this spec | `feedback imu.rate` selects a channel | a `FusedSensor` (§5.2), or `group.default` when nothing is fused |
+| Port → specific driver | one node owns several ports; a missing port makes the whole node unavailable, or needs per-channel optional ports | each child owns its port (one port, one specific driver); a single-port chip that returns several values is read once by the complex node, and its children publish their slices of the shared state |
+| Abstract driver | new: a channel list on `Sensor`, channel-level availability, channel-level faults | exists: `ComplexDevice` with children, as `payload` and `sling` |
+| Addressing | new `<sensor>.<channel>` syntax | scoped names, already there |
+| Health and faults | must be made per channel to match B, inside one node | per child by construction; the complex node aggregates (§5.8) |
+| Arrays with geometry (obstacle ring, stereo pair) | one node with N channels; the fixed relative positions have no natural home | the complex node holds the geometry and can fuse the children into a better sensor; each child stays reachable |
+| Fusion and stage B | a `FusedSensor` would still need children, so both forms exist | the same shape as `FusedSensor` and `LinkedDevice` (§5.1–5.2) |
+| Views | unchanged | unchanged: each child gives its view code(s); the world sees the same views |
+| Cost | small to start, grows to match B's isolation | complex devices must take part at run time (sampling, state): needed for stage B anyway |
 
-Reasons: treating one device as a group would split what is really one reading into members that can disagree on stamp and health, and would need virtual member nodes for every multi-value sensor in the library. Channels match what exists: a sensor already appends several view codes per sample, and the channel name is the view it returns (`imu.att` = its `V_ATT`, `imu.rate` = its `V_RATE`).
+#### 5.7.3 Recommendation: (B)
 
-So:
+A complex sensor with simple children gives the same capability as channels with less new machinery, because the pieces already exist (complex expansion, shared-state children, scoped names) and the one missing piece, complex devices that act at run time, is required for `FusedSensor` and `LinkedDevice` anyway. Channels would add a second way to address, fault and port a sensor that ends up re-implementing per-child isolation inside one node.
 
-* A sensor lists its channels from its capabilities (one per view code it produces; a view code it produces more than once per sample, such as `V_REL3` per peer, is one channel with several values).
-* A linked device, fusor input or group feedback names `<sensor>.<channel>`; a single-channel sensor may be named alone.
-* A group, or a `FusedSensor`, is used when there are several **devices**, whether or not they measure the same quantity.
+Rules:
+
+* A **simple sensor** reports one sensed quantity: one view code (it may give several views of that code per sample when the quantity has many instances, such as `V_REL3` per peer, `V_LMK` per landmark, `V_DET` per detection). It reports readings only, not configuration or set parameters (JB).
+* A device that senses several quantities is a **complex sensor**: it expands to one simple child per quantity. The complex node owns what is shared (a single port read, calibration, the children's fixed geometry, a fused estimate); the children point to that state, as `cargo` points to `latch`.
+* A complex sensor **may fuse** its children (an obstacle ring into one nearest-obstacle view, §5.2) and still let each child be addressed (`feedback ring.front`).
+* **Migration** (not now): `Imu` would become `imu` with children `att`, `rate` and `acc`; `SlingTag` would split `V_PAY` from `V_TAG`. Multi-code sensors stay valid until migrated, treated as one quantity for health. The view codes, the fields and the `.mrsd` files do not change, since `imu` is a virtual node of `quadrotor.*`; node names in health reports and tests do (`imu` → `imu.rate`).
+
+### 5.8 Device-level state and health
+
+JB 2027-01-02: health and state are not only a sensor matter but a device matter, and a complex device must check its children's state to know its own.
+
+* Every `DeviceNode` gets a run-time **state**: `OK`, `DEGRADED` (works with less, such as a fusor with one of two inputs), `FAULT` (does not work; may recover) or `UNAVAILABLE` (not built or port missing, as today's `Available()`), with a reason text.
+* **Edge nodes** set their own state. A sensor's state comes from its sensor health (spec 05 §7, with the C6 rules: late never faults; stuck becomes `FAULT` only after `stuck_fault`; a rescan that finds it again clears it). An actuator's comes from its port writes and its own checks (a rejected write, a lost link).
+* **Complex nodes** compute theirs from their children each tick: `virtual DeviceState Aggregate(const std::vector<const DeviceNode*>& children)`, by default the worst child. `FusedSensor`: `DEGRADED` while at least one input is `OK`. `ActuatorGroup`: `FAULT` when a member is, unless `CanDegrade`. `LinkedDevice`: `FAULT` when its feedback or output is. A complex node may also report a fault of its own (the shared port of a single-chip sensor).
+* **Dependants** (`DependsOn`) follow at run time as at build time: a node whose dependency is `FAULT` is `FAULT` too, with reason `depends on <name>`.
+* **The robot controller** reads node states instead of only sensor faults: `NarrowProfile` drops the view codes and capabilities of `FAULT` and `UNAVAILABLE` nodes only, so a stuck gyro child removes `V_RATE` and keeps `V_ATT`. A node that returns to `OK` gives its capabilities back, as a rescan does today.
+* The state is written to the worldview as `device.<node>.state` (id field) so that conditions and operators can see it; `device` joins the self-state heads of spec 15 §2.1, so it is never synced as a world field; and to the journal on change (`J_E`, as device changes are today).
 
 ## 6. Sample batches: the curve, not the value at update time
 
@@ -365,7 +390,8 @@ An algorithm moves to stage B when:
 ## 9. Implementation order
 
 1. `MRS::Control` interfaces, `AlgorithmRegistry`, `pid`, `cascade`, `complementary`, `weighted`, `alpha_beta`, `mixer`, `lockstep`, with unit tests (§8.1).
-2. Sample batches (§6): sensor buffer, ordering, capacity, health, taps, `batch_mode` including `curve`; sensor channels (§5.7). Useful on their own.
+2. Sample batches (§6): sensor buffer, ordering, capacity, health, taps, `batch_mode` with all five modes. Useful on their own.
+3a. Device-level state (§5.8) and complex devices taking part at run time; the complex sensor pattern (§5.7) for new sensors. Migrating `Imu` and `SlingTag` is a separate step.
 3. The three processors (§4) through the `ProcessorRegistry`, catalog entries, a QuadSim wheel or gimbal scenario, and `att` as an offered field with the `fused` source (§7.2).
 4. `LinkedDevice`, `FusedSensor`, `ActuatorGroup`, child ownership, `V_FUS`/`V_LOOP` and their processors, safety and pause rules (§5).
 5. Equivalence and rate tests (§8.3–8.4); QuadSim sub-stepping.
@@ -377,13 +403,13 @@ An algorithm moves to stage B when:
 |---|---|---|---|
 | 1 | Should stage A loops also drive actuators between tasks? | No: only while the task or behaviour runs; after the endpoint the driver handles the actuator | §4.1, §5.1 |
 | 2 | Group commands: action map or a multi-value action? | Single action map | §5.3 |
-| 3 | Should `fused` rank first by default? | Routing the fused value is the controllers' job. A linked device with a fusor as feedback uses the fused value by default; feedback is configurable for sensors with several return values (sensor group? assessed: channels, §5.7) | §4.2, §5.1, §5.7 |
+| 3 | Should `fused` rank first by default? | Routing the fused value is the controllers' job. A linked device with a fusor as feedback uses the fused value by default; feedback is configurable for sensors with several return values (assessed in §5.7: complex sensor with simple children) | §4.2, §5.1, §5.7 |
 | 4 | A record kind `L`? | No. All three are processors that leave their information in world fields for the current step; records stay with world and tasks; processor data is recorded only when it cannot be recalculated | §4.4 |
 | 5 | In-tick sub-stepping enough for 0.1? | Yes. Multithreading is its own challenge; microcontroller devices are custom device drivers with some freedom to change | §5.4 |
 | 6 | Keep the Mavic attitude loop as it is? | Yes | §7 |
 | 7 | Batching opt-in or automatic? | Sensor side, with configuration to send only parts for the available bandwidth; high rates may need compression | §6.2 |
 
-### 10.1 Still open
+### 10.1 Follow-up answers (JB 2027-01-02)
 
-1. **Channels, not groups (§5.7).** The recommendation for multi-value sensors is one sensor with named channels, and a group only for several devices. Is that what you meant?
-2. **`curve` compression (§6.2).** Is a tolerance-bounded, interpolation-based reduction the right first compression, or do you have a specific scheme in mind (deltas, a fixed-rate codec)?
+* **Compression / bandwidth modes** (§6.2): all five `batch_mode` options accepted.
+* **Sensors with several return values**: JB asked for an assessment of channels against a complex sensor with simple children, with device-level health. Assessed in §5.7–5.8; recommendation (B), awaiting JB.
