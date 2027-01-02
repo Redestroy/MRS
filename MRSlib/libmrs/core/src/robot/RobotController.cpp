@@ -59,12 +59,13 @@ namespace MRS {
 		      library_(std::move(library)),
 		      factory_(registry),
 		      c_(std::move(config)),
-		      model_(Environment::WorldModel::ForViews(robot.self.views, c_.world)),
+		      model_(Environment::WorldModel::ForViews(robot.self.views, c_.world, c_.processors)),
 		      fcu_(FindFcu(robot)),
 		      safety_(robot.blocks.actuators, model_.world, SafetyFor(fcu_, c_.safety)),
 		      resources_(ResourcesFor(fcu_, c_.resources)),
 		      profile_(robot.self.ToProfile()),
-		      executor_(library_, safety_, c_.executor) {
+		      executor_(library_, safety_, c_.executor),
+		      health_(c_.health) {
 			resources_.SetCapacity(robot.self.Capacity("energy_wh"));
 			executor_.SetProfile(&profile_);
 			executor_.SetTaskSource([this]() { return NextTask(); });
@@ -120,6 +121,9 @@ namespace MRS {
 				current_ = nullptr;
 				current_id_.clear();
 				found = true;
+				// The actuators hear it at once, not at the next tick, when a new task with the same id may
+				// already have begun.
+				robot_.blocks.actuators.TaskWithdrawn(t);
 			}
 			if (!found) return false;
 			states_[id] = {Task::TaskState::IDLE, Task::FailReason::NONE};
@@ -227,13 +231,15 @@ namespace MRS {
 			// 1. The fcu's armed state, then the views (spec 08 §3.1 steps 1-2).
 			if (fcu_) model_.world.SetBool("armed", fcu_->Armed(), t, "fcu");
 			Device::UpdateProviders(robot_, t);
-			auto views = robot_.blocks.sensors.Sample(t);
+			auto views = robot_.blocks.sensors.Sample(t, view_from_);
+			for (std::size_t k = 0; k < views.size(); ++k) health_.Add(view_from_[k]->Name(), views[k], t);
 			for (auto& v : injected_) views.push_back(std::move(v));
 			injected_.clear();
 			model_.Update(views, t);
 
 			if (!stopped_) {
 				// 3. Events.
+				CheckSensorFaults(t);
 				HandleEvents(t);
 				// 4. The executor; its dispatch goes through the safety supervisor.
 				if (!stopped_) {
@@ -304,6 +310,88 @@ namespace MRS {
 				return task;
 			}
 			return nullptr;
+		}
+
+		// --- sensor health (spec 05 §7) ----------------------------------------------------------
+
+		std::vector<SensorStatus> RobotController::SensorReport(double t) const {
+			std::vector<SensorStatus> out;
+			const auto report = health_.Report(t);
+			for (const Device::DeviceNode* node : robot_.tree.Nodes()) {
+				const auto* sensor = dynamic_cast<const Device::Sensor*>(node);
+				if (!sensor || !node->Available()) continue;
+				SensorStatus s;
+				s.sensor = node->Name();
+				s.unused = sensor->Unused();
+				s.problem = sensor->Problem();
+				for (const auto& f : sensor_faults_)
+					if (f.node == s.sensor) s.fault = true;
+				for (const auto& h : report)
+					if (h.sensor == s.sensor) s.views.push_back(h);
+				out.push_back(std::move(s));
+			}
+			return out;
+		}
+
+		void RobotController::CheckSensorFaults(double t) {
+			if (c_.health.stuck_fault <= 0.0 || c_.health.stuck_codes.empty()) return;
+			bool changed = false;
+			for (const auto& h : health_.Report(t)) {
+				// The timeout runs from when the sensor was found stuck, so that it has the time to recover.
+				if (!h.stuck_since || t - (*h.stuck_since + c_.health.stuck) < c_.health.stuck_fault) continue;
+				const bool known = std::any_of(sensor_faults_.begin(), sensor_faults_.end(), [&](const auto& f) { return f.node == h.sensor; });
+				if (known) continue;
+				sensor_faults_.push_back({h.sensor, "stuck " + h.code});
+				Raise(ControllerEvent::FAULT, t, h.sensor + " stuck");
+				changed = true;
+			}
+			if (changed) NarrowProfile(t);
+		}
+
+		void RobotController::NarrowProfile(double t) {
+			// The view codes that only faulty sensors give are lost, and with them the fields that need them.
+			std::set<std::string> lost;
+			for (const auto& c : robot_.self.capabilities) {
+				if (c.kind != Device::CapabilityKind::View) continue;
+				const bool faulty = std::any_of(sensor_faults_.begin(), sensor_faults_.end(), [&](const auto& f) { return f.node == c.node; });
+				if (faulty) lost.insert(c.code);
+			}
+			for (const auto& c : robot_.self.capabilities) {
+				if (c.kind != Device::CapabilityKind::View) continue;
+				const bool faulty = std::any_of(sensor_faults_.begin(), sensor_faults_.end(), [&](const auto& f) { return f.node == c.node; });
+				if (!faulty) lost.erase(c.code);
+			}
+			const Environment::ProcessorCatalog catalog = c_.processors ? c_.processors->Catalog() : Environment::ProcessorCatalog::Default();
+			std::set<std::string> views;
+			for (const auto& v : robot_.self.views)
+				if (!lost.count(v)) views.insert(v);
+			const auto kept = catalog.Resolve(views).fields;
+			profile_ = robot_.self.ToProfile();
+			auto narrow = [&](std::set<std::string>& fields) {
+				for (auto it = fields.begin(); it != fields.end();)
+					it = robot_.self.fields.count(*it) && !kept.count(*it) && *it != "zone" ? fields.erase(it) : std::next(it);
+			};
+			narrow(profile_.fields);
+			if (profile_.measured) narrow(*profile_.measured);
+			// The running task goes when the robot can no longer do it, as one it could never take (spec 03 §5).
+			if (current_ && !current_->MeetsStaticRequirements(profile_) && !SafetyAbove(current_id_) &&
+			    executor_.Withdraw(current_id_, model_.world)) {
+				const std::string id = current_id_;
+				current_ = nullptr;
+				current_id_.clear();
+				robot_.blocks.actuators.TaskWithdrawn(t);
+				states_[id] = {Task::TaskState::FAILED, Task::FailReason::IMPOSSIBLE};
+				task_log_.push_back({t, {id, Task::TaskState::FAILED, Task::FailReason::IMPOSSIBLE, false}});
+				Journal(id, "FAILED", Task::TaskState::FAILED, t);
+				JournalStack(t);
+				if (listener_) listener_(task_log_.back().event, t);
+			}
+		}
+
+		void RobotController::ClearSensorFaults() {
+			sensor_faults_.clear();
+			health_.Clear();
+			profile_ = robot_.self.ToProfile();
 		}
 
 		bool RobotController::Admissible(const Task::Task& task) const {

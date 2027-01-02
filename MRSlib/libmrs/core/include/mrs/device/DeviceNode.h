@@ -122,6 +122,11 @@ namespace MRS {
 			Sensor() : DeviceNode(NodeKind::Sensor) {}
 			// Appends the views that have a new sample at time t.
 			virtual void Sample(double t, std::vector<View>& out) = 0;
+			// What the sensor says of itself (spec 05 §7), for health reports; empty when there is nothing
+			// to say. Unused: why it rightly gives no views, such as a camera nobody asked for pictures.
+			// Problem: why it does not work, such as a stream it cannot reach.
+			virtual std::string Unused() const { return {}; }
+			virtual std::string Problem() const { return {}; }
 		};
 
 		// Edge: executes actions (spec 03 §8.2, spec 04 §4.2).
@@ -131,6 +136,10 @@ namespace MRS {
 			virtual ActionStatus Apply(const Action& action, double t) = 0;
 			// Runs every control tick, after dispatch.
 			virtual void Update(double t) { (void)t; }
+			// The controller took the running task back (a cancel, or a sensor fault): stop what it
+			// dispatched now, not at the next Update. Nothing in the base class; the flight control unit
+			// keeps its last setpoint, as it does between tasks.
+			virtual void OnTaskWithdrawn(double t) { (void)t; }
 			// The actuator's safest state (spec 16 §8.4): what Stop() gives in bench mode. Nothing in the
 			// base class; a class whose actuator can do harm overrides it.
 			virtual void Safe(double t) { (void)t; }

@@ -4,5 +4,7 @@ add_library(mrs_replay
 	src/Track.cpp
 	src/TaskMarkers.cpp
 )
-target_include_directories(mrs_replay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(mrs_replay PUBLIC mrs_core PRIVATE mrs_algorithms mrs_warnings)
+target_include_directories(mrs_replay PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
+target_link_libraries(mrs_replay PUBLIC mrs_core PRIVATE mrs_algorithms $<BUILD_INTERFACE:mrs_warnings>)
+add_library(mrs::replay ALIAS mrs_replay)
+set_target_properties(mrs_replay PROPERTIES EXPORT_NAME replay)

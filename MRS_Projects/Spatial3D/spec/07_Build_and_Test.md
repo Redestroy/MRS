@@ -240,3 +240,15 @@ In Webots, `platforms/webots/controllers/mrs_worldview_check` compares the same 
 ### 5.14 Out of scope for WP0
 
 Condition evaluation, the executor, devices and the worldview get their own tests in WP1–WP3. WP0 only checks that every object can be read and written exactly.
+
+`tests/extensions/` checks what a program that embeds libmrs adds (spec 02 §4.6, spec 05 §5.4–§7): extension actions, a processor registry, chain measurements and taps, field changes, the view table and sensor health, with a stuck sensor that becomes a fault.
+
+## 6. Using libmrs from another project (2027-01-02)
+
+libmrs can be used in three ways. `tests/consumer/` is a small project that CI builds the first two ways on Windows and Linux.
+
+* **Installed:** `cmake --install` puts the libraries, headers and a CMake package in a prefix; `find_package(mrs)` then gives `mrs::core`, `mrs::generators`, `mrs::algorithms` and, when built, `mrs::replay` and `mrs::sim`.
+* **As a subproject:** `add_subdirectory(MRSlib/libmrs)` or `FetchContent`. Added to another project, libmrs builds only the libraries: `MRS_BUILD_TESTS`, `MRS_BUILD_TOOLS`, `MRS_BUILD_SIM`, `MRS_BUILD_CAPI`, `MRS_BUILD_ARDUPILOT` and `MRS_INSTALL` default to off (on when libmrs is the top-level project). The tests, tools and viewer turn `MRS_BUILD_SIM` on.
+* **`core/` alone:** `add_subdirectory(MRSlib/libmrs/core)` works too; it defines `mrs_warnings` unless the project already has it.
+
+Warning flags stay inside libmrs (`$<BUILD_INTERFACE:mrs_warnings>`); `mrs_core` asks for C++17 and, with MSVC, `/utf-8`, because its headers are UTF-8.

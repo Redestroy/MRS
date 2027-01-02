@@ -581,13 +581,18 @@ namespace MRS {
 					return;
 				}
 				if (code == "A_FN") {
-					std::string target = c.Code('A', [](const std::string& a) { return IsLeafAction(a) && a != "A_N" && a != "A_I" && a != "A_SY"; });
+					std::string target = c.Code('A', [](const std::string& a) {
+						const auto info = Device::FindAction(a);
+						return info && !info->text && a != "A_N" && a != "A_I" && a != "A_SY";
+					});
 					const auto n = static_cast<std::size_t>(Device::ValueCount(Device::FindAction(target)->layout));
 					c.Labels("F", n, n);
 					return;
 				}
 				// Leaf action: values by layout, checked by packing (spec 02 §2).
-				const auto layout = Device::FindAction(code)->layout;
+				const auto info = Device::FindAction(code);
+				if (info->text) return c.Str();  // an extension that takes a text (spec 02 §4.6)
+				const auto layout = info->layout;
 				const Token* first = c.Peek();
 				std::optional<std::uint64_t> packed;
 				if (Device::IsIntegerLayout(layout)) {
@@ -844,7 +849,8 @@ namespace MRS {
 
 			bool IsSchemaCode(const std::string& code) {
 				const Schema& s = GetSchema();
-				return s.codes.count(code) != 0 && s.reserved.count(code) == 0;
+				if (s.reserved.count(code)) return false;
+				return s.codes.count(code) != 0 || Device::FindAction(code).has_value();
 			}
 
 			const std::string kKindsWithCode = "TCRAFVDPKMHLJBI";
@@ -921,12 +927,14 @@ namespace MRS {
 					const Schema& schema = GetSchema();
 					if (schema.reserved.count(rec.code)) Fail(ErrorClass::Code, code.offset, raw.header, "reserved code " + rec.code);
 					auto it = schema.codes.find(rec.code);
-					if (it == schema.codes.end()) Fail(ErrorClass::Code, code.offset, raw.header, "unknown code " + rec.code);
+					Slots extension;  // an action code a program registered (spec 02 §4.6)
+					if (it == schema.codes.end() && kind == 'A' && Device::FindAction(rec.code)) extension = ActionSlots;
+					if (it == schema.codes.end() && !extension) Fail(ErrorClass::Code, code.offset, raw.header, "unknown code " + rec.code);
 					if (code.kind != kind) Fail(ErrorClass::Code, code.offset, raw.header, "code " + rec.code + " does not match the header");
 
 					Cursor cursor(raw, rec);
 					try {
-						it->second(cursor, rec.code);
+						(extension ? extension : it->second)(cursor, rec.code);
 						cursor.End();
 					} catch (Failure& f) {
 						f.error.header = raw.header;
@@ -973,6 +981,8 @@ namespace MRS {
 				std::size_t pos_ = 0;
 			};
 		}
+
+		bool IsReservedCode(std::string_view code) { return GetSchema().reserved.count(std::string(code)) != 0; }
 
 		ParseResult Parse(std::string_view text) {
 			ParseResult result;

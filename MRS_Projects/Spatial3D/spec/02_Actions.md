@@ -116,6 +116,15 @@ The codes below exist in the 2021 library and E-puck app. In version 0.1 they ar
 
 `A_l` virtual digital, `A_p` PWM, `A_t` text output, `A_f` forward, `A_b` backward, `A_r` clockwise, `A_y` counter-clockwise, `A_c` arc drive, `A_d` raw drive, `A_D` dash, `A_M` move, `A_R` turn, `A_K` kick, `A_T` tackle, `A_C` catch, `A_V` turn viewport.
 
+### 4.6 Extension codes (2027-01-02)
+
+A program that embeds libmrs may add action codes of its own with `Device::RegisterAction`, for example the BB head node's `A_RUN`. Extensions are not part of the protocol: only a program that registers the same code reads a task that uses it, so they stay out of messages to other robots.
+
+* The code has the form `A_` and a capital letter, then capital letters and digits. Built-in codes, `A_MAP`, `A_FN` and the reserved codes of §4.5 cannot be registered, nor a code twice.
+* An extension has a layout of §2 and is parsed, packed and written as a built-in code. `R_A`, `K_A` and `A_MAP` accept it; a device declares it with `Capability::Act` as usual.
+* **Text extensions** take one quoted string (`A_RUN "show hello"`) and need the layout `I64`. The parser keeps the string; the task factory turns it into the 64-bit argument with the extension's `resolve` function, or takes an integer that the program put in its place. A refused text is a `TaskLoadError`. A text extension cannot be the target of `A_FN`. The built-in codes keep their numeric values: a text argument for them (plan BB P1) is not part of version 0.1.
+* Register extensions before the first parse; registration is not thread safe.
+
 ## 5. Combined actions (`A_MAP`)
 
 ```

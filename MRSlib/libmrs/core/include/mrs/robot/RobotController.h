@@ -19,6 +19,7 @@
 #include "mrs/task/BehaviourLibrary.h"
 #include "mrs/task/TaskExecutor.h"
 #include "mrs/task/TaskFactory.h"
+#include "mrs/world/SensorHealth.h"
 #include "mrs/world/UavProcessors.h"
 
 namespace MRS {
@@ -30,6 +31,15 @@ namespace MRS {
 			ControllerEvent event;
 			double t;
 			std::string detail;
+		};
+
+		// One sensor of the robot, for a health report (spec 05 §7).
+		struct SensorStatus {
+			std::string sensor;   // the node name
+			std::string unused;   // Device::Sensor::Unused
+			std::string problem;  // Device::Sensor::Problem
+			bool fault = false;   // stuck for longer than SensorHealthConfig::stuck_fault
+			std::vector<Environment::ViewHealth> views;  // of the codes it has given so far
 		};
 
 		struct LoggedTaskEvent {
@@ -44,6 +54,11 @@ namespace MRS {
 			SafetyConfig safety;            // speed and climb limits come from the fcu when there is one
 			ResourceConfig resources;       // cruise speed and climb rate likewise
 			Task::ExecutorConfig executor;
+			// Processors of the program beside the UAV ones (spec 05 §5.5); must outlive the controller's
+			// construction. Build the robot with its Catalog(), so that the self model knows them too.
+			const Environment::ProcessorRegistry* processors = nullptr;
+			// How the sensors are judged (spec 05 §7), and when a stuck one becomes a fault.
+			Environment::SensorHealthConfig health;
 			// Recharge at a charging pad instead of landing at home for a swap (spec 18 §3.5). The
 			// pad comes from the MRS layer (zone.pad.*); without one the robot swaps as before.
 			bool recharge = false;
@@ -78,7 +93,8 @@ namespace MRS {
 
 			// Takes a list task back (spec 09 §5): from the list, or off the executor's stack.
 			// Its state goes back to IDLE; no task event is reported. False when it is not there,
-			// or while a safety behaviour (return, landing) runs above it.
+			// or while a safety behaviour (return, landing) runs above it. Taking back the running task
+			// tells the actuators at once (Actuator::OnTaskWithdrawn), so that they stop what it dispatched.
 			bool CancelTask(const std::string& id, double t);
 			// The list task on the executor's stack, or empty.
 			const std::string& CurrentTask() const { return current_id_; }
@@ -109,6 +125,16 @@ namespace MRS {
 			bool Returning() const { return returning_; }
 			// A recharge (spec 18 §3.5) is on the stack.
 			bool Recharging() const { return recharging_; }
+
+			// Every sensor node of the tree, with what its views show at time t.
+			std::vector<SensorStatus> SensorReport(double t) const;
+			const Environment::SensorHealth& Health() const { return health_; }
+			// The sensors that became faults while the robot ran: stuck for longer than stuck_fault. The
+			// tasks that need the fields only they give are dumped, and the robot takes no such task.
+			const std::vector<Device::Fault>& SensorFaults() const { return sensor_faults_; }
+			// When a rescan finds these sensors again without a new tree: the robot's capabilities are as
+			// at the start, and the sensors are judged anew. A new tree starts without them anyway.
+			void ClearSensorFaults();
 
 			// The last state of a task of the list, by id.
 			std::optional<Task::TaskState> StateOf(const std::string& id) const;
@@ -151,6 +177,8 @@ namespace MRS {
 			void Journal(const std::string& id, const std::string& pool, Task::TaskState state, double t);
 			void JournalStack(double t);
 			void Start(double t);
+			void CheckSensorFaults(double t);
+			void NarrowProfile(double t);
 
 			Device::Robot& robot_;
 			Task::BehaviourLibrary library_;
@@ -192,6 +220,11 @@ namespace MRS {
 			bool journal_end_ = true;
 			std::optional<double> idle_yaw_;    // yaw held while idle at the layer
 			std::optional<double> idle_since_;  // when the robot last ran out of tasks in the air
+
+			// Sensor health (spec 05 §7).
+			Environment::SensorHealth health_;
+			std::vector<const Device::DeviceNode*> view_from_;
+			std::vector<Device::Fault> sensor_faults_;
 		};
 	}
 }

@@ -1,0 +1,5 @@
+# libmrs as an installed package (spec 07 §6): find_package(mrs) gives mrs::core, mrs::generators,
+# mrs::algorithms and, when they were built, mrs::replay and mrs::sim.
+@PACKAGE_INIT@
+include("${CMAKE_CURRENT_LIST_DIR}/mrsTargets.cmake")
+check_required_components(mrs)

@@ -1,7 +1,10 @@
 #include "mrs/device/Action.h"
 
+#include "mrs/protocol/Parser.h"
+
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <limits>
 
 namespace MRS {
@@ -65,10 +68,55 @@ namespace MRS {
 			return registry;
 		}
 
+		namespace {
+			// Elements of a deque stay where they are, so the ActionInfo pointers into them stay valid.
+			std::deque<ExtensionAction>& Extensions() {
+				static std::deque<ExtensionAction> extensions;
+				return extensions;
+			}
+
+			const ExtensionAction* FindExtension(std::string_view code) {
+				for (const auto& e : Extensions())
+					if (code == e.code) return &e;
+				return nullptr;
+			}
+
+			ActionInfo InfoOf(const ExtensionAction& e) { return {e.code.c_str(), e.name.c_str(), e.layout, e.text}; }
+
+			bool ExtensionCodeForm(const std::string& code) {
+				if (code.size() < 3 || code[0] != 'A' || code[1] != '_' || code[2] < 'A' || code[2] > 'Z') return false;
+				for (std::size_t i = 3; i < code.size(); ++i)
+					if (!((code[i] >= 'A' && code[i] <= 'Z') || (code[i] >= '0' && code[i] <= '9'))) return false;
+				return true;
+			}
+		}
+
 		std::optional<ActionInfo> FindAction(std::string_view code) {
 			for (const auto& info : ActionRegistry())
 				if (code == info.code) return info;
+			if (const ExtensionAction* e = FindExtension(code)) return InfoOf(*e);
 			return std::nullopt;
+		}
+
+		bool RegisterAction(ExtensionAction action) {
+			if (!ExtensionCodeForm(action.code) || action.code == "A_MAP" || action.code == "A_FN") return false;
+			if (FindAction(action.code) || Protocol::IsReservedCode(action.code)) return false;
+			if (action.text && action.layout != ArgLayout::I64) return false;
+			if (action.name.empty()) action.name = action.code.substr(2);
+			Extensions().push_back(std::move(action));
+			return true;
+		}
+
+		std::vector<ActionInfo> ExtensionActions() {
+			std::vector<ActionInfo> out;
+			for (const auto& e : Extensions()) out.push_back(InfoOf(e));
+			return out;
+		}
+
+		std::optional<std::int64_t> ResolveActionText(std::string_view code, const std::string& text) {
+			const ExtensionAction* e = FindExtension(code);
+			if (!e || !e->text || !e->resolve) return std::nullopt;
+			return e->resolve(text);
 		}
 
 		int ValueCount(ArgLayout layout) {

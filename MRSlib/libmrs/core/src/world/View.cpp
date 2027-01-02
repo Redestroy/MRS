@@ -5,6 +5,37 @@ namespace MRS {
 		using Protocol::Field;
 		using Protocol::FieldType;
 
+		const std::vector<ViewInfo>& ViewTable() {
+			static const std::vector<ViewInfo> table = {
+				{"V_GEO", {"lat", "lon", "alt_amsl"}, {}, {}},
+				{"V_POS3", {"x", "y", "z"}, {}, {}},
+				{"V_VEL3", {"vx", "vy", "vz"}, {}, {}},
+				{"V_ATT", {"roll", "pitch", "yaw"}, {}, {}},
+				{"V_RATE", {"p", "q", "r"}, {}, {}},
+				{"V_ACC", {"ax", "ay", "az"}, {}, {}},
+				{"V_BARO", {"alt_amsl"}, {}, {}},
+				{"V_MAG", {"heading"}, {}, {}},
+				{"V_RNG", {"range"}, {}, {}},
+				{"V_BAT", {"voltage", "remaining", "energy_wh"}, {}, {}},
+				{"V_PEER", {"robot", "x", "y", "z", "vx", "vy", "vz", "battery"}, "task", {}},
+				{"V_REL3", {"robot", "dx", "dy", "dz"}, {}, {}},
+				{"V_DET", {"x", "y", "z", "confidence"}, "class", {}},
+				{"V_PAY", {"package"}, {}, {}},
+				{"V_TAG", {"package", "x", "y", "z", "area", "mass"}, {}, {}},
+				{"V_SLG", {"load", "length", "open"}, {}, {}},
+				{"V_FLD", {"value"}, "path", {}},
+				{"V_LMK", {"az", "el", "range", "sigma_az", "sigma_el", "sigma_r", "fused"}, "type", "totem"},
+				{"V_P2", {"x", "y", "yaw"}, {}, {}},
+			};
+			return table;
+		}
+
+		const ViewInfo* FindView(const std::string& code) {
+			for (const auto& info : ViewTable())
+				if (code == info.code) return &info;
+			return nullptr;
+		}
+
 		Protocol::Record ToRecord(const View& view) {
 			Protocol::Record rec;
 			rec.kind = 'V';
