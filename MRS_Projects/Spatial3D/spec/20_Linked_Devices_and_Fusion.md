@@ -307,7 +307,12 @@ JB 2027-01-02: health and state are not only a sensor matter but a device matter
 
 * Every `DeviceNode` gets a run-time **state**: `OK`, `DEGRADED` (works with less, such as a fusor with one of two inputs), `FAULT` (does not work; may recover) or `UNAVAILABLE` (not built or port missing, as today's `Available()`), with a reason text.
 * **Edge nodes** set their own state. A sensor's state comes from its sensor health (spec 05 §7, with the C6 rules: late never faults; stuck becomes `FAULT` only after `stuck_fault`; a rescan that finds it again clears it). An actuator's comes from its port writes and its own checks (a rejected write, a lost link).
-* **Complex nodes** compute theirs from their children each tick: `virtual DeviceState Aggregate(const std::vector<const DeviceNode*>& children)`, by default the worst child. `FusedSensor`: `DEGRADED` while at least one input is `OK`. `ActuatorGroup`: `FAULT` when a member is, unless `CanDegrade`. `LinkedDevice`: `FAULT` when its feedback or output is. A complex node may also report a fault of its own (the shared port of a single-chip sensor).
+* **Complex nodes** compute theirs from their children each tick, by **redundancy** (JB 2027-01-02): `virtual DeviceState Aggregate(const std::vector<const DeviceNode*>& children)`. The default rule:
+  * all children `OK` → `OK`;
+  * a child lost (`FAULT` or `UNAVAILABLE`) → **`DEGRADED` by default**, since physical systems usually have little redundancy. The complex node stays `OK` only where it declares enough redundancy to cover the loss: parameter `redundant <set> <min_ok>` names a set of interchangeable children and how many must work (a ring of 8 obstacle sensors with `min_ok 6`, two GNSS with `min_ok 1`); losing children of a set while at least `min_ok` remain keeps the node `OK`;
+  * **`FAULT`** when no working child is left, when a child marked `required` is lost (parameter `required <child>`; a class may mark its own, such as the rotors of a quadrotor group), or when a redundancy set falls below `min_ok` and the class cannot work without it;
+  * `DEGRADED` children count as working, and make the complex node at least `DEGRADED`.
+  Class rules on top of the default: `FusedSensor` follows it with every input in one redundancy set (`min_ok` = number of inputs unless set), so losing an input is `DEGRADED` and losing all is `FAULT`. `ActuatorGroup`: every member is `required` unless `CanDegrade`, so a lost rotor is `FAULT`. `LinkedDevice`: its feedback and output are `required`. A complex node may also report a fault of its own (the shared port of a single-chip sensor).
 * **Dependants** (`DependsOn`) follow at run time as at build time: a node whose dependency is `FAULT` is `FAULT` too, with reason `depends on <name>`.
 * **The robot controller** reads node states instead of only sensor faults: `NarrowProfile` drops the view codes and capabilities of `FAULT` and `UNAVAILABLE` nodes only, so a stuck gyro child removes `V_RATE` and keeps `V_ATT`. A node that returns to `OK` gives its capabilities back, as a rescan does today.
 * The state is written to the worldview as `device.<node>.state` (id field) so that conditions and operators can see it; `device` joins the self-state heads of spec 15 §2.1, so it is never synced as a world field; and to the journal on change (`J_E`, as device changes are today).
@@ -412,4 +417,7 @@ An algorithm moves to stage B when:
 ### 10.1 Follow-up answers (JB 2027-01-02)
 
 * **Compression / bandwidth modes** (§6.2): all five `batch_mode` options accepted.
-* **Sensors with several return values**: JB asked for an assessment of channels against a complex sensor with simple children, with device-level health. Assessed in §5.7–5.8; recommendation (B), awaiting JB.
+* **Sensors with several return values**: (B), a complex sensor with simple children, confirmed (§5.7).
+* **Device state**: OK or DEGRADED depends on the redundancy of the children; by default a lost child makes the complex node DEGRADED, because physical systems have low redundancy (§5.8). The FAULT rule (no working child left, a required child lost, or a redundancy set below its minimum) is this spec's choice, for JB's review.
+
+No questions are open.
