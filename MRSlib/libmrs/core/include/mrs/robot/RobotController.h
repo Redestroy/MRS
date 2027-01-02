@@ -43,6 +43,16 @@ namespace MRS {
 			std::vector<Environment::ViewHealth> views;  // of the codes it has given so far
 		};
 
+		// One change of the robot's devices (spec 08 §3.5): what the history of its tree shows.
+		struct DeviceChange {
+			enum class Kind { BUILT, ADDED, REMOVED, REPLACED, UNAVAILABLE, AVAILABLE, FAULT, CLEARED };
+			double t = 0.0;
+			Kind kind = Kind::BUILT;
+			std::string node;    // empty for BUILT and CLEARED
+			std::string detail;  // the class key, a fault reason, the node count
+		};
+		const char* DeviceChangeName(DeviceChange::Kind k);
+
 		struct LoggedTaskEvent {
 			double t;
 			Task::TaskEvent event;
@@ -148,6 +158,19 @@ namespace MRS {
 			// at the start, and the sensors are judged anew. A new tree starts without them anyway.
 			void ClearSensorFaults();
 
+			// Puts the controller on a new device tree (spec 08 §3.5), e.g. after a hot-plugged device. Only
+			// while the executor is empty and the controller is not paused: returns false, with `why`,
+			// otherwise. The worldview and its past, the journal, the library, the task list and the
+			// device history stay; the processor chain, the capability profile and sensor health are
+			// made anew from the new tree, so a sensor that is found again is no longer a fault. Fields
+			// that no processor writes any more are not erased: they go stale. Processors and taps added
+			// to Model().chain by hand must be added again. The old robot must outlive this call; the
+			// controller keeps a reference to the new one.
+			bool Rebuild(Device::Robot& robot, double t, std::string* why = nullptr);
+			// Every change of the robot's devices, oldest first (at most `kDeviceHistory`).
+			const std::deque<DeviceChange>& DeviceHistory() const { return device_history_; }
+			static constexpr std::size_t kDeviceHistory = 512;
+
 			// The last state of a task of the list, by id.
 			std::optional<Task::TaskState> StateOf(const std::string& id) const;
 			std::optional<Task::FailReason> FailReasonOf(const std::string& id) const;
@@ -161,7 +184,7 @@ namespace MRS {
 			SafetySupervisor& Safety() { return safety_; }
 			ResourceManager& Resources() { return resources_; }
 			Device::Uav::FlightControlUnit* Fcu() { return fcu_; }
-			Device::Robot& DeviceSide() { return robot_; }
+			Device::Robot& DeviceSide() { return *robot_; }
 
 		protected:
 			// Life cycle hooks (spec 08 §3), in the order they run. OnInit and OnStart run once,
@@ -192,7 +215,10 @@ namespace MRS {
 			void CheckSensorFaults(double t);
 			void NarrowProfile(double t);
 
-			Device::Robot& robot_;
+			void BindFcu();
+			void NoteDevice(DeviceChange c);
+
+			Device::Robot* robot_;
 			Task::BehaviourLibrary library_;
 			Task::TaskFactory factory_;
 			ControllerConfig c_;
@@ -240,6 +266,7 @@ namespace MRS {
 			Environment::SensorHealth health_;
 			std::vector<const Device::DeviceNode*> view_from_;
 			std::vector<Device::Fault> sensor_faults_;
+			std::deque<DeviceChange> device_history_;
 		};
 	}
 }

@@ -471,3 +471,59 @@ TEST_CASE("a task selector picks the next list task (spec 08 §3.2a)") {
 	auto size = [](const Task::Task& t, const Environment::Worldview&, double, double) { return t.Id() == "op.1" ? 10.0 : 1.0; };
 	CHECK(run(std::make_shared<Robot::PrioritySelector>(size)) == std::vector<std::string>{"op.1", "op.2", "op.3"});
 }
+
+TEST_CASE("a controller moves to a rebuilt device tree while idle (spec 08 §3.5)") {
+	Environment::SensorHealthConfig config;
+	config.stuck_codes = {"V_XCAM"};
+	config.stuck_fault = 2.0;
+	Bot bot(config);
+	bot.controller->AddTasks(kTask);
+	bot.Run(1.0);
+	REQUIRE(bot.controller->CurrentTask() == "op.1");
+
+	// A new tree: the camera came back on a rescan and an arm was plugged in.
+	const char* definition = "D: D_H bot head.default 2 robot_type test id 1 D_1/\n"
+	                         "D_1: D_X body group.default 0 D_1..3/\n"
+	                         "D_1: D_S cam cam.test 0/\n"
+	                         "D_2: D_A runner runner.test 0/\n"
+	                         "D_3: D_A spare arm.safe 0/\n";
+	bot.devices.Register<SafeArm>("arm.safe");
+	const auto catalog = bot.processors.Catalog();
+	Device::BuildOptions options;
+	options.catalog = &catalog;
+	auto next = std::make_unique<Device::Robot>(Device::BuildRobot(definition, bot.devices, bot.platform, options));
+
+	std::string why;
+	CHECK_FALSE(bot.controller->Rebuild(*next, bot.t, &why));  // op.1 runs
+	CHECK(why == "a task is running");
+
+	// The camera freezes: stuck, then a fault that dumps op.1.
+	bot.Camera().frozen = true;
+	bot.Run(12.0);
+	REQUIRE(bot.controller->SensorFaults().size() == 1);
+	CHECK(bot.controller->StateOf("op.1") == Task::TaskState::FAILED);
+	const double frame = *bot.controller->World().Scalar("cam.frame", bot.t);
+
+	REQUIRE(bot.controller->Rebuild(*next, bot.t, &why));
+	auto old = std::move(bot.robot);
+	bot.robot = std::move(next);
+	CHECK(bot.controller->SensorFaults().empty());      // judged anew
+	CHECK(&bot.controller->DeviceSide() == bot.robot.get());
+	CHECK(bot.controller->World().Scalar("cam.frame", bot.t) == frame);  // the worldview stays
+
+	const auto& history = bot.controller->DeviceHistory();
+	auto has = [&](Robot::DeviceChange::Kind k, const std::string& node) {
+		return std::any_of(history.begin(), history.end(), [&](const auto& c) { return c.kind == k && c.node == node; });
+	};
+	CHECK(history.front().kind == Robot::DeviceChange::Kind::BUILT);
+	CHECK(has(Robot::DeviceChange::Kind::FAULT, "body.cam"));
+	CHECK(has(Robot::DeviceChange::Kind::ADDED, "body.spare"));
+	CHECK_FALSE(has(Robot::DeviceChange::Kind::REMOVED, "body.cam"));
+
+	// The new tree runs tasks: the new camera gives frames again.
+	bot.controller->AddTasks("T: T_A op.2 1 0 C_1 C_2 A_1/\nC_1: C_N/\nC_2: C_m cam.frame ge 0 0/\nA_1: A_XRUN \"again\"/\n");
+	bot.Run(1.0);
+	CHECK(bot.controller->CurrentTask() == "op.2");
+	CHECK(bot.Runner().running != 0u);
+	old.reset();
+}

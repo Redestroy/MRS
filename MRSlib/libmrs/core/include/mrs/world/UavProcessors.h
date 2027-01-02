@@ -56,6 +56,11 @@ namespace MRS {
 			static WorldModel ForViews(const std::set<std::string>& views, const UavWorldviewConfig& config = {},
 			                           const ProcessorRegistry* extra = nullptr);
 
+			// A new chain for a rebuilt device tree (spec 08 §3.5); the worldview and its past stay. Fields
+			// no processor writes any more are not erased: they go stale.
+			void Rechain(const std::set<std::string>& views, const UavWorldviewConfig& config = {},
+			             const ProcessorRegistry* extra = nullptr);
+
 			// One update at mission time t; views come from the sensor block.
 			void Update(const std::vector<View>& views, double t);
 			double Dt() const { return dt_; }

@@ -133,6 +133,14 @@ Tasks are added from task strings (`.mrst` text). The executor's task source han
 
 Tasks restored from a journal (§7) still go first, in the order the journal gives.
 
+### 3.5 Rebuild and device history (BB plan P5, JB 2027-01-02)
+
+A device tree is fixed once built (spec 04), so a hot-plugged or lost device means a new tree. `Rebuild(robot, t)` puts the controller on it, only while the executor is empty and the controller is not paused; otherwise it refuses and says why. The program builds the new tree first (the old one may have to release ports before), and keeps the old one alive until the call returns.
+
+What stays: the worldview and its past, the journal, the behaviour library, the task list and states, the mission. What is made anew from the new tree: the processor chain (processors and taps added by hand must be added again), the capability profile, the safety supervisor's actuators, the flight control unit binding and sensor health. A sensor that was a fault (spec 05 §7) and is found again is judged anew, as with a rescan. Fields no processor writes any more are not erased: they go stale and age out under their `max_age`, so a task needing them waits or is not taken, as with any old field.
+
+`DeviceHistory()` lists every change of the robot's devices, oldest first, at most 512: `built` (with the node count), `added`, `removed`, `replaced` (same name, other class), `unavailable` and `available` (spec 04 §6.3), `fault` (a stuck sensor past `stuck_fault`) and `cleared` (`ClearSensorFaults`). `mrs_inspect` (spec 07) prints it.
+
 ## 4. Events
 
 Events are collected once per tick and handled in this order. Each fires on its edge, not on every tick.

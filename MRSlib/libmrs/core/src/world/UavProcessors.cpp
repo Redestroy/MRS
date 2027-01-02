@@ -614,16 +614,22 @@ namespace MRS {
 		WorldModel WorldModel::ForViews(const std::set<std::string>& views, const UavWorldviewConfig& config,
 		                                const ProcessorRegistry* extra) {
 			WorldModel m;
-			for (auto& p : MakeUavProcessors(config)) m.chain.Add(std::move(p));
+			m.Rechain(views, config, extra);
+			return m;
+		}
+
+		void WorldModel::Rechain(const std::set<std::string>& views, const UavWorldviewConfig& config, const ProcessorRegistry* extra) {
+			chain = ProcessorChain{};
+			for (auto& p : MakeUavProcessors(config)) chain.Add(std::move(p));
 			if (extra)
-				for (auto& p : extra->Make()) m.chain.Add(std::move(p));
-			m.chain.Prune(views);
-			m.chain.Build();
-			SetUavSourceOrders(m.world);
+				for (auto& p : extra->Make()) chain.Add(std::move(p));
+			chain.Prune(views);
+			chain.Build();
+			SetUavSourceOrders(world);
 			// The fields the robot writes itself, which a peer's V_FLD must not overwrite (spec 15 §2.4).
-			if (auto* sync = dynamic_cast<WorldviewSyncProcessor*>(m.chain.Find("WorldviewSyncProcessor"))) {
+			if (auto* sync = dynamic_cast<WorldviewSyncProcessor*>(chain.Find("WorldviewSyncProcessor"))) {
 				std::set<std::string> own;
-				for (const IViewProcessor* p : m.chain.Processors()) {
+				for (const IViewProcessor* p : chain.Processors()) {
 					if (p == sync) continue;
 					for (const auto& f : p->Provides()) own.insert(f);
 					for (const auto& o : p->Offers()) own.insert(o.field);
@@ -631,7 +637,6 @@ namespace MRS {
 				}
 				sync->SetOwnFields(std::move(own));
 			}
-			return m;
 		}
 
 		void WorldModel::Update(const std::vector<View>& views, double t) {
