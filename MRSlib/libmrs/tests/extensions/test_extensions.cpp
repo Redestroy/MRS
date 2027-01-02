@@ -82,9 +82,11 @@ namespace {
 			++withdrawn;
 			running = 0;
 		}
+		void OnPause(double) override { ++paused; }
+		void OnResume(double) override { ++resumed; }
 		std::uint64_t running = 0;
 		bool dispatched = false;
-		int withdrawn = 0;
+		int withdrawn = 0, paused = 0, resumed = 0;
 
 	protected:
 		void OnConfigure() override {
@@ -126,7 +128,7 @@ namespace {
 		std::unique_ptr<Robot::RobotController> controller;
 		double t = 0.0;
 
-		explicit Bot(Environment::SensorHealthConfig health = {}) {
+		explicit Bot(Environment::SensorHealthConfig health = {}, std::shared_ptr<Robot::ITaskSelector> selector = {}) {
 			RegisterTestActions();
 			Device::RegisterBaseDevices(devices);
 			devices.Register<TestCamera>("cam.test");
@@ -139,6 +141,7 @@ namespace {
 			Robot::ControllerConfig config;
 			config.processors = &processors;
 			config.health = std::move(health);
+			config.selector = std::move(selector);
 			controller = std::make_unique<Robot::RobotController>(*robot, Task::BehaviourLibrary{}, functions, config);
 		}
 		TestCamera& Camera() { return *dynamic_cast<TestCamera*>(robot->tree.Find("cam")); }
@@ -382,4 +385,89 @@ TEST_CASE("cancelling the running task stops its actuator at once") {
 	CHECK(bot.controller->CancelTask("op.1", bot.t));
 	CHECK(bot.Runner().withdrawn == 1);
 	CHECK(bot.Runner().running == 0u);
+}
+
+TEST_CASE("the controller pauses and resumes a task with its actuators (spec 08 §3.1b)") {
+	Bot bot;
+	bot.controller->AddTasks(kTask);
+	bot.Run(1.0);
+	REQUIRE(bot.Runner().running != 0);
+	CHECK(bot.controller->PauseTask(bot.t));
+	CHECK_FALSE(bot.controller->PauseTask(bot.t));  // already paused
+	CHECK(bot.controller->Paused());
+	CHECK(bot.Runner().paused == 1);
+	bot.Run(1.0);
+	CHECK(bot.Runner().running == 0);  // nothing dispatched while paused
+	CHECK(bot.controller->CurrentTask() == "op.1");  // the task is still there
+	CHECK(bot.controller->ResumeTask(bot.t));
+	CHECK_FALSE(bot.controller->ResumeTask(bot.t));
+	CHECK(bot.Runner().resumed == 1);
+	bot.Run(0.3);
+	CHECK(bot.Runner().running != 0);
+}
+
+namespace {
+	class HighRiskArm : public Device::Actuator {
+	public:
+		Device::ActionStatus Apply(const Device::Action&, double) override { return Device::ActionStatus::DONE; }
+		void Update(double) override {}
+
+	protected:
+		void OnConfigure() override { Declare(Device::Capability::Act("A_XBEEP")); }
+		Device::ActuatorRisk ClassRisk() const override { return Device::ActuatorRisk::HIGH; }
+	};
+	class SafeArm : public HighRiskArm {
+	public:
+		void OnPause(double) override {}
+		void OnResume(double) override {}
+		bool HandlesPause() const override { return true; }
+	};
+
+	void BuildWith(const char* line) {
+		RegisterTestActions();
+		Device::DeviceRegistry devices;
+		Device::RegisterBaseDevices(devices);
+		devices.Register<TestRunner>("runner.test");
+		devices.Register<HighRiskArm>("arm.high");
+		devices.Register<SafeArm>("arm.safe");
+		Test::MockPlatform platform;
+		const std::string def = std::string("D: D_H bot head.default 2 robot_type test id 1 D_1/\n") + line;
+		(void)Device::BuildRobot(def, devices, platform);
+	}
+}
+
+TEST_CASE("a high-risk actuator must define its own pause and resume (spec 04, spec 08 §3.1b)") {
+	CHECK_NOTHROW(BuildWith("D_1: D_A runner runner.test 0/\n"));
+	CHECK_THROWS_AS(BuildWith("D_1: D_A runner runner.test 1 risk high/\n"), BuildError);  // risk from the definition
+	CHECK_THROWS_AS(BuildWith("D_1: D_A arm arm.high 0/\n"), BuildError);                  // risk from the class
+	CHECK_NOTHROW(BuildWith("D_1: D_A arm arm.safe 0/\n"));
+}
+
+TEST_CASE("a task selector picks the next list task (spec 08 §3.2a)") {
+	// Three tasks that end when cam.frame reaches a value, so each runs for a short while.
+	auto list = [](int a, int b, int c) {
+		std::string s;
+		const int p[] = {a, b, c};
+		for (int i = 0; i < 3; ++i) {
+			const std::string id = "op." + std::to_string(i + 1);
+			s += "T: T_A " + id + " " + std::to_string(p[i]) + " 0 C_1 C_2 A_1..2/\nC_1: C_N/\nC_2: C_N/\nA_1: A_XBEEP 1 1/\nA_2: A_N/\n";
+		}
+		return s;
+	};
+	auto run = [&](std::shared_ptr<Robot::ITaskSelector> selector) {
+		Bot bot({}, std::move(selector));
+		std::vector<std::string> order;
+		bot.controller->SetTaskListener([&](const Task::TaskEvent& e, double) {
+			if (e.state == Task::TaskState::IN_PROGRESS) order.push_back(e.task_id);
+		});
+		bot.controller->AddTasks(list(1, 3, 2));
+		bot.Run(3.0);
+		return order;
+	};
+	CHECK(run(nullptr) == std::vector<std::string>{"op.1", "op.2", "op.3"});
+	CHECK(run(std::make_shared<Robot::OrderSelector>()) == std::vector<std::string>{"op.1", "op.2", "op.3"});
+	CHECK(run(std::make_shared<Robot::PrioritySelector>()) == std::vector<std::string>{"op.2", "op.3", "op.1"});
+	// A size function weighs in: op.1 is 10× "closer".
+	auto size = [](const Task::Task& t, const Environment::Worldview&, double, double) { return t.Id() == "op.1" ? 10.0 : 1.0; };
+	CHECK(run(std::make_shared<Robot::PrioritySelector>(size)) == std::vector<std::string>{"op.1", "op.2", "op.3"});
 }

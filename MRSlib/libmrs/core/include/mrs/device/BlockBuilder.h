@@ -36,6 +36,9 @@ namespace MRS {
 			void Update(double t);
 			// Tells every actuator that the running task was taken back.
 			void TaskWithdrawn(double t);
+			// Pauses and resumes every actuator (spec 08 §3.1b).
+			void Pause(double t);
+			void Resume(double t);
 
 			// The actuator an entry goes to, or null when it has no route.
 			Actuator* Route(const ActionMapEntry& entry) const;

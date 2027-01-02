@@ -147,6 +147,7 @@ namespace MRS {
 			any_task_ = true;
 			list_done_ = false;
 			if (started_) Journal(id, "AVAILABLE", Task::TaskState::IDLE, now_);
+			arrival_[id] = now_;
 			pending_.push_back(std::move(task));
 		}
 
@@ -183,6 +184,8 @@ namespace MRS {
 				records_[id] = (*it)->ToRecord();
 				states_[id] = {Task::TaskState::IDLE, Task::FailReason::NONE};
 				if (std::find(order_.begin(), order_.end(), id) == order_.end()) order_.push_back(id);
+				arrival_[id] = now_;
+				restored_.insert(id);
 				pending_.push_front(std::move(*it));
 			}
 			any_task_ = any_task_ || !restored.empty();
@@ -241,8 +244,8 @@ namespace MRS {
 				// 3. Events.
 				CheckSensorFaults(t);
 				HandleEvents(t);
-				// 4. The executor; its dispatch goes through the safety supervisor.
-				if (!stopped_) {
+				// 4. The executor; its dispatch goes through the safety supervisor. Nothing while paused.
+				if (!stopped_ && !paused_) {
 					// An idle robot with a pad tops up before it takes more work (spec 18 §3.5).
 					if (c_.recharge && !recharging_ && !swap_pending_ && executor_.Empty() &&
 					    model_.world.Scalar("battery.remaining", t).value_or(1.0) < c_.recharge_idle_below)
@@ -295,8 +298,16 @@ namespace MRS {
 
 		std::unique_ptr<Task::Task> RobotController::NextTask() {
 			while (!blocked_ && !pending_.empty()) {
-				auto task = std::move(pending_.front());
-				pending_.pop_front();
+				std::size_t pick = 0;
+				if (c_.selector && pending_.size() > 1 && !restored_.count(pending_.front()->Id())) {
+					std::vector<SelectorEntry> entries;
+					entries.reserve(pending_.size());
+					for (const auto& p : pending_) entries.push_back({p.get(), arrival_.count(p->Id()) ? arrival_.at(p->Id()) : now_});
+					pick = std::min(c_.selector->Select(entries, model_.world, now_), pending_.size() - 1);
+				}
+				auto task = std::move(pending_[pick]);
+				pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(pick));
+				restored_.erase(task->Id());
 				if (!Admissible(*task)) {
 					const std::string id = task->Id();
 					states_[id] = {Task::TaskState::FAILED, Task::FailReason::IMPOSSIBLE};
@@ -447,9 +458,28 @@ namespace MRS {
 			if (event_listener_) event_listener_(events_.back());
 		}
 
+		bool RobotController::PauseTask(double t) {
+			if (stopped_ || paused_) return false;
+			paused_ = true;
+			executor_.Pause(t);
+			robot_.blocks.actuators.Pause(t);
+			journal_.Event(t, "pause");
+			return true;
+		}
+
+		bool RobotController::ResumeTask(double t) {
+			if (!paused_) return false;
+			paused_ = false;
+			executor_.Resume(t);
+			robot_.blocks.actuators.Resume(t);
+			journal_.Event(t, "resume");
+			return true;
+		}
+
 		void RobotController::PushSafety(const std::string& name) {
 			const Task::BehaviourEntry* entry = library_.ByName(name);
 			if (!entry) return;
+			if (paused_) ResumeTask(now_);  // safety does not wait for a paused task
 			auto task = entry->behaviour->Clone();
 			task->SetId(kSafetyPrefix + name);
 			executor_.Push(std::move(task));

@@ -356,8 +356,29 @@ namespace MRS {
 			return true;
 		}
 
+		void TaskExecutor::Pause(double t) {
+			if (!paused_since_) paused_since_ = t;
+		}
+
+		void TaskExecutor::Resume(double t) {
+			if (!paused_since_) return;
+			const double d = std::max(0.0, t - *paused_since_);
+			paused_since_.reset();
+			auto shift = [d](std::optional<double>& v) {
+				if (v) *v += d;
+			};
+			for (auto& f : stack_) {
+				shift(f->context_start);
+				shift(f->unknown_since);
+				shift(f->wait_start);
+				shift(f->sync_start);
+				if (f->until) f->until_context += d;
+			}
+		}
+
 		TickResult TaskExecutor::Tick(Environment::Worldview& w, double t) {
 			Run run{*this, w, t, {}};
+			if (paused_since_) return run.result;
 			if (stack_.empty() && source_) {
 				if (auto task = source_()) {
 					Push(std::move(task));

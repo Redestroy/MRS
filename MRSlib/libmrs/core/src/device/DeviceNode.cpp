@@ -59,6 +59,11 @@ namespace MRS {
 			return p;
 		}
 
+		ActuatorRisk Actuator::Risk() const {
+			if (ClassRisk() == ActuatorRisk::HIGH) return ActuatorRisk::HIGH;
+			return GetParams().Text("risk", "low") == "high" ? ActuatorRisk::HIGH : ActuatorRisk::LOW;
+		}
+
 		bool DeviceNode::HasCapability(CapabilityKind kind, const std::string& code) const {
 			for (const auto& c : capabilities_)
 				if (c.kind == kind && c.code == code) return true;

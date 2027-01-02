@@ -107,9 +107,31 @@ Effect on the WP6 runs (spec 10; even dispatch, 30 tasks, cluster, multicluster 
 
 *Future mode (JB, not in version 0.1):* idle robots land and climb back to their layer only to hear from task dispatch, depending on the radio's range and on whether there is a signal at ground level.
 
+### 3.1b Pause and resume (BB plan P4, JB 2027-01-02)
+
+`PauseTask(t)` holds the running task; `ResumeTask(t)` goes on with it. While paused, step 4 does nothing: the executor keeps its stack and takes no new task, and the idle-at-layer move (§3.1a) does not run. Steps 1–3, 5 and 6 go on, so the worldview stays fresh and events are still raised. A safety behaviour (a return home, a landing, §5) does not wait for the task: pushing one resumes the controller first.
+
+Time while paused:
+
+- A_W, C_W, the start UNKNOWN timeout and the A_SY wait measure from the times the executor keeps for the task. Resume moves those times by the pause, so a wait pauses alongside its action and goes on where it stopped.
+- C_T is a moment on the mission clock, used to coordinate tasks across robots. It keeps its original value, so a `wait_until` behaviour may end during the pause or at once after it.
+
+Actuators: on pause every actuator gets `Actuator::OnPause(t)`, on resume `OnResume(t)`; both do nothing in the base class. Each actuator has a risk, `LOW` by default. A class is `HIGH` when it says so (`ClassRisk()`), and any actuator is `HIGH` when its definition sets `risk high`. Building the actuator block fails (`BuildError`) for a `HIGH` actuator whose class does not override both handlers and return true from `HandlesPause()`. The rotor motors and the flight control unit are `HIGH`: on pause the `fcu` holds its position (as on a setpoint timeout, §2.2), and the motors follow it.
+
+The journal records `J_E pause` and `J_E resume` (spec 06 §8). A resume from the journal (§7) does not restore a pause: the robot starts running.
+
 ### 3.2 Task list (WP4 only)
 
 Tasks are added from task strings (`.mrst` text). The executor's task source hands out the next one in order unless new tasks are blocked (battery low, swap). A task that fails the static checks (spec 03 §5), or whose target (a `C_P3` anywhere in it) lies outside the geofence shrunk by `fence_margin` or below `min_alt` (§5), ends at once as `FAILED` with reason `IMPOSSIBLE`. The shrunk box is used because the supervisor would clamp the robot short of a target in the margin, and the task's position condition could then never hold. In WP5 the MRS layer replaces this list.
+
+### 3.2a Task selector (BB plan P6, JB 2027-01-02)
+
+`ControllerConfig::selector` (`Robot::ITaskSelector`) chooses which list task runs next, each time the executor asks for one. It is one robot's choice only: it never switches a running task, does not retry, sends no messages and knows no peers. Choosing among robots stays with the MRS layer's allocators (spec 09), which feed the list one task at a time, so a selector changes nothing there.
+
+- No selector, or `OrderSelector`: the list in order, as before.
+- `PrioritySelector(size)`: the highest base × size_est, with base the task's effective priority (spec 03 §2). Ties go to the earlier task. Without a size function size_est is 1. `Algorithms::SpatialSize(config)` gives a1·Δt + a2/(Δs3 + ε) from spec 09 §4, without the energy, claim and peer terms.
+
+Tasks restored from a journal (§7) still go first, in the order the journal gives.
 
 ## 4. Events
 

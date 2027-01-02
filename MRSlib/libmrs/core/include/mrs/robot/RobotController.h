@@ -16,6 +16,7 @@
 #include "mrs/robot/Resources.h"
 #include "mrs/robot/SafetySupervisor.h"
 #include "mrs/robot/TaskJournal.h"
+#include "mrs/robot/TaskSelector.h"
 #include "mrs/task/BehaviourLibrary.h"
 #include "mrs/task/TaskExecutor.h"
 #include "mrs/task/TaskFactory.h"
@@ -59,6 +60,8 @@ namespace MRS {
 			const Environment::ProcessorRegistry* processors = nullptr;
 			// How the sensors are judged (spec 05 §7), and when a stuck one becomes a fault.
 			Environment::SensorHealthConfig health;
+			// Which list task runs next (spec 08 §3.2a). Null: the list in order (OrderSelector).
+			std::shared_ptr<ITaskSelector> selector;
 			// Recharge at a charging pad instead of landing at home for a swap (spec 18 §3.5). The
 			// pad comes from the MRS layer (zone.pad.*); without one the robot swaps as before.
 			bool recharge = false;
@@ -110,6 +113,15 @@ namespace MRS {
 			void SetJournalEnd(bool on) { journal_end_ = on; }
 			// The capability profile tasks are checked against.
 			const Task::CapabilityProfile& Profile() const { return profile_; }
+
+			// Pauses the running task (spec 08 §3.1b): the executor holds, every actuator gets OnPause, and
+			// no new task starts. The worldview, events and the safety supervisor go on; a safety behaviour
+			// (a return, a landing) resumes the robot first. False when stopped or already paused.
+			bool PauseTask(double t);
+			// Goes on where the task stopped: waits (A_W, C_W) continue, C_T keeps its moment, and the
+			// actuators get OnResume. False when not paused.
+			bool ResumeTask(double t);
+			bool Paused() const { return paused_; }
 
 			// One tick of spec 08 §3.1 at time t; the platform owns the outer loop.
 			void Tick(double t);
@@ -199,6 +211,8 @@ namespace MRS {
 
 			// The task list.
 			std::deque<std::unique_ptr<Task::Task>> pending_;
+			std::map<std::string, double> arrival_;  // list task id → when it was added
+			std::set<std::string> restored_;         // from a journal: they go first, in order
 			std::map<std::string, Protocol::Record> records_;  // every task of the list, by id
 			std::map<std::string, std::pair<Task::TaskState, Task::FailReason>> states_;
 			std::vector<std::string> order_;                   // ids in the order they were added
@@ -210,6 +224,7 @@ namespace MRS {
 			// Events.
 			bool blocked_ = false, swap_pending_ = false, returning_ = false, swap_landed_ = false;
 			bool recharging_ = false;
+			bool paused_ = false;
 			void PushRecharge(double t);
 			bool crit_prev_ = false, low_prev_ = false, fence_prev_ = true, failsafe_prev_ = false;
 			std::vector<RaisedEvent> events_;
