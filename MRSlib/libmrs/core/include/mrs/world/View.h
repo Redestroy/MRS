@@ -15,7 +15,9 @@ namespace MRS {
 			double stamp = 0.0;          // mission time of the information
 			std::vector<double> values;  // the numeric slots after the stamp, in slot order (V_PEER: robot first)
 			std::string text;            // V_DET class, V_PEER task id, V_FLD path, V_LMK type
-			std::string source;          // not in the record: "peer:rN" for a view a peer shared (spec 15 §2.4)
+			std::string source;          // not in the record: "peer:rN" for a view a peer shared (spec 15 §2.4);
+			                             // a media sensor's node name for V_IMG and V_AUD (spec 16 §4.8);
+			                             // otherwise usually empty
 			std::string label = {};      // V_LMK: the totem id, "_" when the sensor cannot tell (spec 19 §6.1);
 			                             // V_IMG, V_AUD: where the content is kept, empty when only in memory
 			// The content of a large view (V_IMG frame, V_AUD samples), shared rather than copied: every

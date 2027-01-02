@@ -573,3 +573,24 @@ TEST_CASE("the awareness of a robot: sensors, processors, fields, devices (spec 
 	CHECK(json.find("\"path\":\"cam.frame\",\"kind\":\"number\"") != std::string::npos);
 	CHECK(Robot::AwarenessText(a).find("body.cam") != std::string::npos);
 }
+
+TEST_CASE("sensor health judges pictures and sound by their content (spec 05 §7, §6.1-6.2)") {
+	Environment::SensorHealthConfig config;
+	config.stuck_codes = {"V_IMG", "V_AUD"};
+	Environment::SensorHealth health(config);
+	double t = 0;
+	for (int i = 0; t < 8.0; t += 0.2, ++i) {
+		// Same size and format every time, different pictures; sound portions of equal length.
+		health.Add("cam", Environment::ImageView(t, 640, 480, Environment::kFormatJpeg, "frame " + std::to_string(i)), t);
+		health.Add("mic", Environment::SoundView(t, 16000, 1, std::vector<std::int16_t>(320, static_cast<std::int16_t>(i))), t);
+	}
+	CHECK_FALSE(health.Of("cam", "V_IMG", t)->stuck_since);
+	CHECK_FALSE(health.Of("mic", "V_AUD", t)->stuck_since);
+	const double frozen = t;
+	for (; t < 16.0; t += 0.2) {
+		health.Add("cam", Environment::ImageView(t, 640, 480, Environment::kFormatJpeg, "the same frame"), t);
+		health.Add("mic", Environment::SoundView(t, 16000, 1, std::vector<std::int16_t>(320, 7)), t);
+	}
+	CHECK(health.Of("cam", "V_IMG", t)->stuck_since.value_or(-1) == doctest::Approx(frozen).epsilon(0.05));
+	CHECK(health.Of("mic", "V_AUD", t)->stuck_since);
+}

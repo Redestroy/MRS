@@ -193,7 +193,7 @@ JB: MRS keeps the higher abstraction; a driver whose dependencies are heavy or p
 
 With `port` (for example `USB`) and `address` (`1-3.2/camera`) the node gets a port requirement, and the device comes from the `LinuxPort` it is given (§4.7). A device is closed until `Open()` or `open true`, since a camera takes memory, processor time and bandwidth and an open microphone keeps other programs from it. A device that fails is tried again after 2 s; a camera drops its first 2 s of pictures while it settles, and only the newest picture of a tick counts.
 
-Processors: `MediaStore` keeps the last seconds of `V_IMG` or `V_AUD` views with their shared payloads, for whoever asks later (world fields hold single values). `SpeechProcessor` writes `audio.level` (dB), `audio.speech`, `audio.speech_start` and `audio.speech_end`, telling speech from the room by loudness.
+Each view carries the sensor's node name in `View::source`. Processors: `MediaStore` keeps the last seconds of `V_IMG` or `V_AUD` views with their shared payloads, for whoever asks later (world fields hold single values). `SpeechProcessor` writes `audio.level` (dB), `audio.speech`, `audio.speech_start` and `audio.speech_end`, telling speech from the room by loudness.
 
 Not yet ported from BB: RTSP network cameras, light and motion from pictures (needs a JPEG decoder, libjpeg-turbo), volume setting (`amixer`), and the display and speaker for `A_TXT`, `A_SAY` and `A_PLAY`. Later (JB): GPU (CUDA) frame routing, and better-quality transfer to storage or over comms.
 

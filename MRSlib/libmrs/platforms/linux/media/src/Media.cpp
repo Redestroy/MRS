@@ -151,8 +151,10 @@ namespace MRS {
 				if (!first_) first_ = t;
 				if (t - *first_ >= settle_) {
 					problem_.clear();
-					if (const auto size = JpegSize(*newest))  // a damaged one is left out; the next will do
+					if (const auto size = JpegSize(*newest)) {  // a damaged one is left out; the next will do
 						out.push_back(Environment::ImageView(t, size->first, size->second, Environment::kFormatJpeg, std::move(*newest)));
+						out.back().source = Name();  // MediaStore::Latest looks pictures up by camera
+					}
 				}
 			}
 			if (!runs || t - seen_ > Patience()) {
@@ -236,6 +238,7 @@ namespace MRS {
 				const double stamp = next_ && std::abs(*next_ - start) < kJump ? *next_ + 0.01 * (start - *next_) : start;
 				next_ = stamp + seconds;
 				out.push_back(Environment::SoundView(stamp, rate_, 1, samples));
+				out.back().source = Name();
 			}
 			if (!runs || t - heard_ > kSilent) {
 				problem_ = recorder_->Error();
