@@ -10,6 +10,9 @@
 using namespace MRS;
 namespace fs = std::filesystem;
 
+// Linux names a USB interface folder "1-3.2:1.0", which a Windows file system cannot hold, so the made-up
+// computer can only be built on other systems.
+#ifndef _WIN32
 namespace {
 	struct Computer {
 		fs::path root;
@@ -151,6 +154,7 @@ TEST_CASE("the Linux scan finds USB, HDMI and CSI devices and their functions") 
 	CHECK_FALSE(provider.Open(a));
 	CHECK(provider.PortTypes().size() == 3);
 }
+#endif
 
 TEST_CASE("board connectors name where a device is plugged in") {
 	std::string error;
