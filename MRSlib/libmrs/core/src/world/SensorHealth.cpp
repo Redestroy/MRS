@@ -29,6 +29,10 @@ namespace MRS {
 					std::memcpy(&bits, &x, sizeof bits);
 					h ^= std::hash<std::uint64_t>{}(bits) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
 				}
+				// A picture or a stretch of sound is its payload (spec 05 §6.1, §6.2): its numbers (size,
+				// format, sample count) stay the same while the content changes.
+				if (v.payload) h ^= std::hash<std::string>{}(*v.payload) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+				h ^= std::hash<std::string>{}(v.label) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
 				return h;
 			}
 		}

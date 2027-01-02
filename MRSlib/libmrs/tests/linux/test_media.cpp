@@ -100,6 +100,14 @@ TEST_CASE("a camera behind a program gives V_IMG views, and says why it stops") 
 	CHECK(views[0].text == Environment::kFormatJpeg);
 	REQUIRE(views[0].payload);
 	CHECK(*views[0].payload == Jpeg(64, 48));
+	CHECK(views[0].source == "cam");  // the camera's node name
+	// The store finds the driver's picture by camera name.
+	Media::MediaStore store("V_IMG", 10.0);
+	Environment::Worldview w;
+	store.Process(views[0], w, views[0].stamp);
+	REQUIRE(store.Latest("cam"));
+	CHECK(store.Latest("cam")->payload == views[0].payload);
+	CHECK_FALSE(store.Latest("other"));
 	CHECK(cam.Problem() == "cat ended");  // cat ends after the file
 
 	FileCamera broken;
@@ -124,6 +132,7 @@ TEST_CASE("a microphone behind a program gives V_AUD views that count the time")
 		CHECK(v.code == "V_AUD");
 		CHECK(v.values[0] == 16000);
 		CHECK(v.values[1] == 1);
+		CHECK(v.source == "mic");
 		samples += Environment::SoundSamples(v).size();
 	}
 	CHECK(samples == 1600);
