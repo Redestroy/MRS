@@ -1,5 +1,7 @@
 #include "mrs/task/BehaviourLibrary.h"
 
+#include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -32,6 +34,39 @@ namespace MRS {
 			std::stringstream buffer;
 			buffer << in.rdbuf();
 			Populate(buffer.str(), factory);
+		}
+
+		std::vector<LibraryFile> BehaviourLibrary::LoadFolder(const std::string& folder, const TaskFactory& factory, bool recursive) {
+			namespace fs = std::filesystem;
+			std::error_code ec;
+			if (!fs::is_directory(folder, ec)) throw TaskLoadError("there is no folder " + folder);
+			std::vector<std::string> paths;
+			auto note = [&](const fs::directory_entry& e) {
+				if (e.is_regular_file(ec) && e.path().extension() == ".mrsb") paths.push_back(e.path().string());
+			};
+			if (recursive)
+				for (const auto& e : fs::recursive_directory_iterator(folder, fs::directory_options::skip_permission_denied, ec)) note(e);
+			else
+				for (const auto& e : fs::directory_iterator(folder, ec)) note(e);
+			std::sort(paths.begin(), paths.end());
+			std::vector<LibraryFile> out;
+			for (const auto& path : paths) {
+				LibraryFile file{path, 0, {}};
+				try {
+					BehaviourLibrary one;
+					one.PopulateFromFile(path, factory);
+					std::set<std::string> names;
+					for (const auto& e : one.entries_) {
+						if (ByName(e.name) || !names.insert(e.name).second) throw TaskLoadError("behaviour " + e.name + " is already in the library");
+					}
+					for (auto& e : one.entries_) Add(std::move(e));
+					file.entries = names.size();
+				} catch (const std::exception& e) {
+					file.error = e.what();
+				}
+				out.push_back(std::move(file));
+			}
+			return out;
 		}
 
 		const BehaviourEntry* BehaviourLibrary::ByName(const std::string& name) const {

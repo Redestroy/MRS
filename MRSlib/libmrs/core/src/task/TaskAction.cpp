@@ -27,6 +27,15 @@ namespace MRS {
 			return a;
 		}
 
+		std::optional<TaskAction> TaskAction::Command(const std::string& command) {
+			const auto handle = Device::InternText(command);
+			if (!handle) return std::nullopt;
+			TaskAction a;
+			a.code_ = "A_RUN";
+			a.action_ = {"A_RUN", *handle};
+			return a;
+		}
+
 		bool TaskAction::ContainsParametric() const {
 			if (IsParametric()) return true;
 			for (const auto& e : entries_)

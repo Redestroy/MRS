@@ -153,6 +153,27 @@ C_1: C_? ?_1/
 C_2: C_m battery.remaining ge 0.3 0/
 ```
 
+### 4.3 Conditions as plain text (plan BB T1, 2027-01-02)
+
+People and tools may write a condition as infix text, which `Task::ConditionFromText` and the tool `mrs_cond` turn into the records above, and `ConditionToText` back. The text is not part of the protocol.
+
+```
+expr    := or
+or      := and ( ("or" | "||") and )*
+and     := unary ( ("and" | "&&") unary )*
+unary   := ("not" | "!") unary | "(" expr ")" | "true" | "false" | compare
+compare := FIELD [ OP NUMBER [ "~" NUMBER ] ]      OP: < <= = == != >= >
+```
+
+A bare field is the predicate `FIELD T` (`C_?`); a comparison is `C_m`, where `~` gives the tolerance of `=` and `!=`; `and`, `or` and `not` are `C_L` 1, 2 and 3; `true` and `false` are `C_N` and `C_F`. `camera.light > 80 and audio.speech` becomes
+
+```
+C: C_L 1 C_1 C_2/
+C_1: C_m camera.light gt 80 0/
+C_2: C_? ?_1/
+?_1: audio.speech T/
+```
+
 ## 5. Requirements
 
 Requirements say what a robot needs to take a task. They are checked by the dump rule (spec 06 §5).
@@ -277,6 +298,11 @@ A_2: A_N/
 ```
 
 *Note:* the `C_3` in a library behaviour is a placeholder. When an entry is bound, its `until` condition is replaced by the unmet condition itself, so the behaviour runs until the thing it was called for is true. The layered fly-to has the same shape and uses the registry functions `layered_x`, `layered_y` and `layered_z` (spec 02 §8), which climb to the robot's layer first, cross at that altitude and descend at the target. The full library is [`examples/uav_behaviours.mrsb`](examples/uav_behaviours.mrsb).
+
+
+### 7.3 Library folders and default behaviours (plan BB T5, 2027-01-02)
+
+`BehaviourLibrary::LoadFolder` adds every `.mrsb` file of a folder, and of its subfolders, in the order of their paths. A file with a mistake, or with a behaviour name that the library or an earlier file already has, is left out as a whole, and the result names its error; the others load. `spec/examples/behaviours/wait.mrsb` holds default behaviours for time: `wait` for `C_W` and `wait_until` for `C_T`, at priority 10, so that a task can begin with a wait. A behaviour library builder, with templates and per-robot tuning, is planned later (JB).
 
 ## 8. The executor contract
 

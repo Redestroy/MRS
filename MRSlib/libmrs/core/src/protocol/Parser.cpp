@@ -583,16 +583,25 @@ namespace MRS {
 				if (code == "A_FN") {
 					std::string target = c.Code('A', [](const std::string& a) {
 						const auto info = Device::FindAction(a);
-						return info && !info->text && a != "A_N" && a != "A_I" && a != "A_SY";
+						return info && !info->text && !Device::IsTextLayout(info->layout) && a != "A_N" && a != "A_I" && a != "A_SY";
 					});
 					const auto n = static_cast<std::size_t>(Device::ValueCount(Device::FindAction(target)->layout));
 					c.Labels("F", n, n);
 					return;
 				}
+				if (code == "A_RUN") return c.Str();  // a command for the robot's command interpreter (spec 02 §4.4)
 				// Leaf action: values by layout, checked by packing (spec 02 §2).
 				const auto info = Device::FindAction(code);
 				if (info->text) return c.Str();  // an extension that takes a text (spec 02 §4.6)
 				const auto layout = info->layout;
+				if (layout == Device::ArgLayout::TEXT_REF) return c.Str();
+				if (layout == Device::ArgLayout::TEXT) {
+					const Token* t = c.Peek();
+					c.Str();
+					if (!Device::PackText(layout, t->str))
+						Fail(ErrorClass::Slot, t->offset, "", code + ": a TEXT value has at most 8 bytes and no zero byte");
+					return;
+				}
 				const Token* first = c.Peek();
 				std::optional<std::uint64_t> packed;
 				if (Device::IsIntegerLayout(layout)) {
@@ -653,6 +662,18 @@ namespace MRS {
 					c.Id();
 					c.Id();
 					c.Nums(7);
+				} else if (code == "V_IMG") {
+					// width, height, format, where the frame is kept ("" when only in memory; spec 05 §6.1)
+					c.Int();
+					c.Int();
+					c.Id();
+					c.Str();
+				} else if (code == "V_AUD") {
+					// samples a second, channels, samples per channel, where the sound is kept (spec 05 §6.2)
+					c.Int();
+					c.Int();
+					c.Int();
+					c.Str();
 				}
 			}
 
@@ -823,11 +844,11 @@ namespace MRS {
 					add({"T_A", "T_P", "T_B", "T_S", "T_L", "T_O"}, TaskSlots);
 					add({"C_N", "C_F", "C_?", "C_m", "C_T", "C_W", "C_L", "C_V", "C_S", "C_P", "C_P3", "C_G", "C_H"}, ConditionSlots);
 					add({"R_S", "R_F", "R_A", "R_R", "R_E", "R_K", "R_I", "R_C"}, RequirementSlots);
-					add({"A_MAP", "A_FN"}, ActionSlots);
+					add({"A_MAP", "A_FN", "A_RUN"}, ActionSlots);
 					for (const auto& info : Device::ActionRegistry()) s.codes[info.code] = ActionSlots;
 					add({"F_K", "F_L", "F_X", "F_S", "F_P", "F_C"}, FunctionSlots);
 					add({"V_GEO", "V_POS3", "V_VEL3", "V_ATT", "V_RATE", "V_ACC", "V_BARO", "V_MAG", "V_RNG", "V_BAT",
-					     "V_PEER", "V_REL3", "V_DET", "V_P2", "V_PAY", "V_FLD", "V_TAG", "V_SLG", "V_LMK"}, ViewSlots);
+					     "V_PEER", "V_REL3", "V_DET", "V_P2", "V_PAY", "V_FLD", "V_TAG", "V_SLG", "V_LMK", "V_IMG", "V_AUD"}, ViewSlots);
 					add({"D_H", "D_J", "D_X", "D_S", "D_A", "D_C", "D_M"}, DeviceSlots);
 					add({"P_R", "P_A"}, PortSlots);
 					add({"K_A", "K_V", "K_M", "K_Q"}, CapabilitySlots);
@@ -872,7 +893,7 @@ namespace MRS {
 					std::set<std::pair<std::string, std::string>> entries;
 					for (std::size_t k = 0; k + 1 < rec.fields.size(); k += 2) {
 						const Record& a = rec.children.at(rec.fields[k + 1].ref);
-						if (a.code == "A_MAP" || a.code == "A_N" || a.code == "A_W" || a.code == "A_I" || a.code == "A_SY")
+						if (a.code == "A_MAP" || a.code == "A_N" || a.code == "A_W" || a.code == "A_I" || a.code == "A_SY" || a.code == "A_RUN")
 							fail_child(a, "A_MAP: " + a.code + " is not allowed inside a map");
 						const std::string& produced = a.code == "A_FN" ? a.fields.at(0).s : a.code;
 						if (!entries.insert({rec.fields[k].s, produced}).second)

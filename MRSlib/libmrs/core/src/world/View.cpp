@@ -26,6 +26,8 @@ namespace MRS {
 				{"V_FLD", {"value"}, "path", {}},
 				{"V_LMK", {"az", "el", "range", "sigma_az", "sigma_el", "sigma_r", "fused"}, "type", "totem"},
 				{"V_P2", {"x", "y", "yaw"}, {}, {}},
+				{"V_IMG", {"width", "height"}, "format", "ref"},
+				{"V_AUD", {"rate", "channels", "samples"}, {}, "ref"},
 			};
 			return table;
 		}
@@ -34,6 +36,39 @@ namespace MRS {
 			for (const auto& info : ViewTable())
 				if (code == info.code) return &info;
 			return nullptr;
+		}
+
+		View ImageView(double stamp, int width, int height, std::string format, std::string bytes, std::string ref) {
+			View v{"V_IMG", stamp, {static_cast<double>(width), static_cast<double>(height)}, std::move(format), {}};
+			v.label = std::move(ref);
+			v.payload = std::make_shared<const std::string>(std::move(bytes));
+			return v;
+		}
+
+		View SoundView(double stamp, int rate, int channels, const std::vector<std::int16_t>& samples, std::string ref) {
+			const std::size_t per = channels > 0 ? samples.size() / static_cast<std::size_t>(channels) : 0;
+			View v{"V_AUD", stamp, {static_cast<double>(rate), static_cast<double>(channels), static_cast<double>(per)}, {}, {}};
+			v.label = std::move(ref);
+			std::string bytes(samples.size() * 2, '\0');
+			for (std::size_t k = 0; k < samples.size(); ++k) {
+				const auto u = static_cast<std::uint16_t>(samples[k]);
+				bytes[2 * k] = static_cast<char>(u & 0xFF);
+				bytes[2 * k + 1] = static_cast<char>(u >> 8);
+			}
+			v.payload = std::make_shared<const std::string>(std::move(bytes));
+			return v;
+		}
+
+		std::vector<std::int16_t> SoundSamples(const View& view) {
+			if (view.code != "V_AUD" || !view.payload || view.values.size() < 3) return {};
+			const auto n = static_cast<std::size_t>(view.values[1] * view.values[2]);
+			const std::string& b = *view.payload;
+			if (b.size() != 2 * n) return {};
+			std::vector<std::int16_t> out(n);
+			for (std::size_t k = 0; k < n; ++k)
+				out[k] = static_cast<std::int16_t>(static_cast<std::uint16_t>(static_cast<unsigned char>(b[2 * k])) |
+				                                   static_cast<std::uint16_t>(static_cast<unsigned char>(b[2 * k + 1]) << 8));
+			return out;
 		}
 
 		Protocol::Record ToRecord(const View& view) {
@@ -52,6 +87,14 @@ namespace MRS {
 				rec.fields.push_back(Field::MakeText(FieldType::Id, view.text));
 				rec.fields.push_back(Field::MakeText(FieldType::Id, view.label.empty() ? "_" : view.label));
 				for (double v : view.values) rec.fields.push_back(Field::MakeNum(v));
+			} else if (view.code == "V_IMG") {
+				rec.fields.push_back(Field::MakeInt(static_cast<std::int64_t>(view.values.at(0))));
+				rec.fields.push_back(Field::MakeInt(static_cast<std::int64_t>(view.values.at(1))));
+				rec.fields.push_back(Field::MakeText(FieldType::Id, view.text));
+				rec.fields.push_back(Field::MakeText(FieldType::Str, view.label));
+			} else if (view.code == "V_AUD") {
+				for (std::size_t k = 0; k < 3; ++k) rec.fields.push_back(Field::MakeInt(static_cast<std::int64_t>(view.values.at(k))));
+				rec.fields.push_back(Field::MakeText(FieldType::Str, view.label));
 			} else if (view.code == "V_DET" || view.code == "V_FLD") {
 				rec.fields.push_back(Field::MakeText(FieldType::Id, view.text));
 				for (double v : view.values) rec.fields.push_back(Field::MakeNum(v));
@@ -75,8 +118,11 @@ namespace MRS {
 					if (v.code == "V_LMK" && !v.text.empty()) v.label = f.s;
 					else v.text = f.s;
 					break;
-				case FieldType::TaskId:
-				case FieldType::Str: v.text = f.s; break;
+				case FieldType::TaskId: v.text = f.s; break;
+				case FieldType::Str:
+					if (v.code == "V_IMG" || v.code == "V_AUD") v.label = f.s;
+					else v.text = f.s;
+					break;
 				default: break;
 				}
 			}

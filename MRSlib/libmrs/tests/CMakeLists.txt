@@ -26,6 +26,7 @@ add_executable(mrs_tests
 	delivery/test_relay.cpp
 	delivery/test_delivery.cpp
 	extensions/test_extensions.cpp
+	extensions/test_text_views.cpp
 )
 target_include_directories(mrs_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 # Include the std headers instead of doctest forward-declaring std::tuple (MSVC warning C5285).

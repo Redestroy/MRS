@@ -21,12 +21,24 @@ namespace MRS {
 
 		bool QualifierMatches(const std::string& pattern, const std::string& name);
 
+		// One file of BehaviourLibrary::LoadFolder.
+		struct LibraryFile {
+			std::string path;
+			std::size_t entries = 0;  // the behaviours it added
+			std::string error;        // empty when it was loaded
+		};
+
 		class BehaviourLibrary {
 		public:
 			void Add(BehaviourEntry entry);
 			// Adds every B_E record of a .mrsb text. Throws TaskLoadError.
 			void Populate(const std::string& text, const TaskFactory& factory);
 			void PopulateFromFile(const std::string& path, const TaskFactory& factory);
+			// Adds every .mrsb file in `folder`, and in its subfolders when `recursive`, in the order of
+			// their paths (spec 03 §7.3). A file with a mistake, or with a behaviour name that the library
+			// or an earlier file already has, is left out as a whole, and its error is in the result. A
+			// missing folder is a TaskLoadError.
+			std::vector<LibraryFile> LoadFolder(const std::string& folder, const TaskFactory& factory, bool recursive = true);
 
 			// The entry for an unmet condition: same code (and, for C_?, the predicate with the
 			// wanted value T), static requirements met when a profile is given, highest

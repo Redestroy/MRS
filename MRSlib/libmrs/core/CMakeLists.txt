@@ -33,6 +33,7 @@ add_library(mrs_core STATIC
 	src/world/Neighbours.cpp
 	src/world/WorldviewRequirements.cpp
 	src/task/Condition.cpp
+	src/task/ConditionText.cpp
 	src/task/Function.cpp
 	src/task/TaskAction.cpp
 	src/task/Task.cpp

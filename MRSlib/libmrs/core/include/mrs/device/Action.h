@@ -9,7 +9,9 @@
 
 namespace MRS {
 	namespace Device {
-		enum class ArgLayout { NONE, I64, F64, F32X2, I32X2, U32X2 };
+		// TEXT: up to 8 bytes of text in the argument itself. TEXT_REF: a checked handle to a text of any length
+		// in the robot's text table (spec 02 §2.1).
+		enum class ArgLayout { NONE, I64, F64, F32X2, I32X2, U32X2, TEXT, TEXT_REF };
 
 		struct ActionInfo {
 			const char* code;   // "A_PXY"
@@ -47,9 +49,31 @@ namespace MRS {
 		// The argument for the text of a text extension; nullopt without `resolve`, or when it refuses.
 		std::optional<std::int64_t> ResolveActionText(std::string_view code, const std::string& text);
 
-		// Number of text values of a layout: 0, 1 or 2.
+		// Number of text values of a layout: 0, 1 or 2. TEXT and TEXT_REF have one, a string.
 		int ValueCount(ArgLayout layout);
 		bool IsIntegerLayout(ArgLayout layout);
+		bool IsTextLayout(ArgLayout layout);
+
+		// The longest text of a TEXT argument, in bytes.
+		inline constexpr std::size_t kTextBytes = 8;
+		// TEXT: the bytes, the first in the high byte, zero padded; nullopt when it is longer than 8 bytes or
+		// holds a zero byte. TEXT_REF: the handle of the text in the text table; nullopt when the table is full.
+		std::optional<std::uint64_t> PackText(ArgLayout layout, std::string_view text);
+		// The inverse: the text of a TEXT argument, or the text a TEXT_REF handle stands for. nullopt for a
+		// handle that the table never gave out: a handle is checked, never trusted.
+		std::optional<std::string> UnpackText(ArgLayout layout, std::uint64_t arg);
+
+		// The texts behind TEXT_REF handles (spec 02 §2.1), shared by every robot of the program. A text is
+		// kept once and stays as long as the program runs; handles hold the text's index and a check of its
+		// content, so a handle made up or taken from another program is refused. Thread safe.
+		struct TextTableLimits {
+			std::size_t texts = 65536;        // at most this many texts
+			std::size_t bytes = 16u << 20;    // and this many bytes in all
+		};
+		std::optional<std::uint64_t> InternText(std::string_view text);
+		std::optional<std::string> LookupText(std::uint64_t handle);
+		void SetTextTableLimits(TextTableLimits limits);
+		std::size_t TextTableSize();
 
 		struct Action {
 			std::string code;

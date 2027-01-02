@@ -17,11 +17,17 @@ namespace MRS {
 			static TaskAction Leaf(Device::Action action);
 			static TaskAction Map(std::vector<std::pair<std::string, TaskAction>> entries);
 			static TaskAction Parametric(std::string code, std::vector<std::shared_ptr<const Function>> functions);
+			// A_RUN (spec 02 §4.4): a command for the robot's command interpreter, an actuator that declares
+			// A_RUN. It reaches the actuator as an A_RUN action whose argument is the TEXT_REF handle of the
+			// command; Device::UnpackText(ArgLayout::TEXT_REF, arg) gives it back. nullopt when the text
+			// table is full.
+			static std::optional<TaskAction> Command(const std::string& command);
 
 			// "A_N", "A_PXY", "A_MAP", "A_FN", ...
 			const std::string& Code() const { return code_; }
 			bool IsMap() const { return code_ == "A_MAP"; }
 			bool IsParametric() const { return code_ == "A_FN"; }
+			bool IsCommand() const { return code_ == "A_RUN"; }
 			// A_FN anywhere in this action.
 			bool ContainsParametric() const;
 			// The leaf action, for A_N, A_W, A_I and other leaf codes.

@@ -63,6 +63,7 @@ namespace MRS {
 				const auto info = FindAction(action.code);
 				if (!info) return false;
 				std::vector<double> values;
+				if (IsTextLayout(info->layout)) return true;  // limits are numbers
 				if (IsIntegerLayout(info->layout)) {
 					for (auto v : UnpackIntegers(info->layout, action.arg)) values.push_back(static_cast<double>(v));
 				} else {
@@ -100,7 +101,9 @@ namespace MRS {
 			const auto info = rec.kind == 'A' ? FindAction(rec.code) : std::nullopt;
 			if (!info) return ActionStatus::REJECTED;
 			std::optional<std::uint64_t> arg;
-			if (IsIntegerLayout(info->layout)) {
+			if (IsTextLayout(info->layout)) {
+				if (rec.fields.size() == 1) arg = PackText(info->layout, rec.fields[0].s);
+			} else if (IsIntegerLayout(info->layout)) {
 				std::vector<std::int64_t> v;
 				for (const auto& f : rec.fields) v.push_back(f.i);
 				arg = PackArgument(info->layout, v);

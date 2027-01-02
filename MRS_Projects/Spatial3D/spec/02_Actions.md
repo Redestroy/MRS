@@ -32,6 +32,8 @@ Each action code has exactly one **layout**. The layout decides how many values 
 | `F32X2` | 2 numbers | high 32 bits = binary32 of value 1; low 32 bits = binary32 of value 2 |
 | `I32X2` | 2 integers | high 32 bits = int32 value 1; low 32 bits = int32 value 2 (two's complement) |
 | `U32X2` | 2 integers | high 32 bits = uint32 value 1; low 32 bits = uint32 value 2 |
+| `TEXT` | 1 string of at most 8 bytes | the bytes, the first in the high byte, zero padded (2027-01-02) |
+| `TEXT_REF` | 1 string | a checked handle to the text in the robot's text table (§2.1, 2027-01-02) |
 
 Rules:
 * **Value 1 is always the high half.** This matches the existing `Action::FirstHalfAsDouble` / `SecondHalfAsDouble` helpers, which keep their names.
@@ -40,6 +42,15 @@ Rules:
 * The text form MUST have exactly the number of values the layout states.
 
 *Note:* binary32 has 24 bits of mantissa, so ENU positions keep about 1 mm resolution up to 8 km from the origin, which is enough for the local frame. Geodetic coordinates never travel in actions; they are converted to ENU first (spec 05 §5).
+
+### 2.1 Text in actions (plan BB P1, JB 2027-01-02)
+
+Actions stay small, so that they are cheap to pass on and the control loop keeps its rate at low bandwidth. Text has two layouts:
+
+* **`TEXT`**: up to 8 bytes in the argument itself, for short labels and for character lists: a display driver decides how a list of `A_TXT` actions appears on its screen. A longer text, or one with a zero byte, is a slot error.
+* **`TEXT_REF`**: a handle to a text of any length. The task factory keeps the text in the program's **text table** and puts the handle in the argument: the low 32 bits are the text's index and the high 32 bits a check of its content (FNV-1a, never 0). An actuator gets the text back with `UnpackText`, which **checks the handle**: an index past the table or a check that does not match gives nothing, so a made-up or foreign handle never reads memory it should not. A text is kept once and stays while the program runs; the table refuses new texts past its limits (65 536 texts, 16 MiB by default), and the task then fails to load.
+* Neither layout can be the target of `A_FN`, because functions give numbers.
+* Larger data, such as a picture or a sound file, travels as a reference to a device resource (a path or a name the actuator knows), as `A_PLAY` does, never in the action.
 
 ## 3. Text form
 
@@ -67,6 +78,9 @@ A_4: A_L 3 16711680/          # LED mask 0b11, colour 0xFF0000
 | `A_I` | IMPOSSIBLE | `NONE` | | The task cannot be done by this robot; the executor ends it as `FAILED` with reason `IMPOSSIBLE` |
 | `A_SY` | SYNC | `F64` | timeout (s) | Handled by the executor: ask the live peers for the world fields of the condition the task works towards, then wait for the answer; `FAILED` with reason `NOT_KNOWN` when no peer was asked or the timeout passes first (spec 15 §2.5) |
 | `A_L` | LED | `U32X2` | mask, colour `0xRRGGBB` | Set the LEDs selected by the bit mask. Colour 0 is off |
+| `A_TXT` | TEXT | `TEXT` | up to 8 characters | Add the characters to what a display or character device shows; the driver decides the layout (2027-01-02) |
+| `A_SAY` | SAY | `TEXT_REF` | text | Show the text on a display, or say it with a voice, in place of what it showed (2027-01-02) |
+| `A_PLAY` | PLAY | `TEXT_REF` | resource | Play a sound resource of the speaker, such as a file name (2027-01-02) |
 
 ### 4.2 Flight actions (the generic flight-capable machine)
 
@@ -109,6 +123,7 @@ These are produced by combined actuators for their sub-actuators. Tasks SHOULD N
 |---|---|---|---|
 | `A_MAP` | Combined action | `(id A)+` | A map from **target** to action. All entries are dispatched in the same tick (§5) |
 | `A_FN` | Parametric action | `code F+` | An action of the given code whose values are computed by functions each tick (§6) |
+| `A_RUN` | Command | `str command` | A command for the robot's command interpreter, an actuator that declares `A_RUN` (such as BB's command runner). It reaches that actuator as an `A_RUN` action whose argument is the `TEXT_REF` handle of the command. A step of its own: not inside `A_MAP`, not the target of `A_FN` (2027-01-02) |
 
 ### 4.5 Legacy codes
 

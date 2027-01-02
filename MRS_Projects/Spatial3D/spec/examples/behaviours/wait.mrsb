@@ -1,0 +1,29 @@
+# Default behaviours for time (spec 03 §7.3): they wait until the task's start condition is true, so a
+# task can begin with C_W or C_T. From the BB head node (plan BB T5). C_3, the condition to stop at, is a
+# placeholder: the executor puts the task's condition there. Priority 10, so a robot's own behaviour for
+# the same condition with a higher priority wins.
+@: MRS 0.1/
+
+# A number of seconds (C_W).
+B: B_E wait C_W any 10 T_1/
+T_1: T_B 0 1 0 C_1 C_2 C_3 T_1/
+C_1: C_N/
+C_2: C_N/
+C_3: C_N/
+T_1: T_A 0 1 0 C_1 C_2 A_1..2/
+C_1: C_N/
+C_2: C_N/
+A_1: A_W 1/
+A_2: A_N/
+
+# A moment on the mission clock (C_T, ms).
+B: B_E wait_until C_T any 10 T_1/
+T_1: T_B 0 1 0 C_1 C_2 C_3 T_1/
+C_1: C_N/
+C_2: C_N/
+C_3: C_N/
+T_1: T_A 0 1 0 C_1 C_2 A_1..2/
+C_1: C_N/
+C_2: C_N/
+A_1: A_W 1/
+A_2: A_N/
