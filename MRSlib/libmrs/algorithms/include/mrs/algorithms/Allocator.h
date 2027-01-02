@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "mrs/robot/TaskSelector.h"
 #include "mrs/algorithms/TaskPool.h"
 #include "mrs/algorithms/TaskTree.h"
 #include "mrs/comm/Messenger.h"
@@ -54,6 +55,10 @@ namespace MRS {
 		private:
 			SpatialSizeConfig c_;
 		};
+
+		// size_est for one robot's own list (Robot::PrioritySelector, spec 08 §3.2a): a1·Δt + a2/(Δs3 + ε),
+		// the same as above without the energy, claim and peer terms, which need the MRS layer.
+		Robot::SizeFunction SpatialSize(SpatialSizeConfig c = {});
 
 		// What an allocator works with. The MRS layer fills it in.
 		struct AllocatorContext {

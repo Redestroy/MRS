@@ -60,6 +60,14 @@ namespace MRS {
 			return std::max(c_.floor, s);
 		}
 
+		Robot::SizeFunction SpatialSize(SpatialSizeConfig c) {
+			return [c](const Task::Task& task, const Environment::Worldview& w, double t, double arrival) {
+				const double waited = std::max(0.0, t - arrival);
+				const double ds = SpatialSizeEstimator::Travel(task, w, t).value_or(0.0);
+				return std::max(c.floor, c.a1 * waited + c.a2 / (ds + c.epsilon));
+			};
+		}
+
 		bool IAllocator::Eligible(const PoolEntry& e, double t) const {
 			if (Finished(e.state) || e.state == PoolState::DUMPED_SELF || e.state == PoolState::BLOCKED) return false;
 			if (e.retry_after > t) return false;

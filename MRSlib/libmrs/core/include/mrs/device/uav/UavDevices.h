@@ -20,9 +20,15 @@ namespace MRS {
 				// Speed zero.
 				void Safe(double t) override;
 				double Speed() const { return speed_; }
+				// A rotor is driven by its flight control unit, which holds the robot in place during a
+				// pause (spec 08 §3.1b); the motor itself does nothing of its own.
+				void OnPause(double) override {}
+				void OnResume(double) override {}
+				bool HandlesPause() const override { return true; }
 
 			protected:
 				void OnConfigure() override;
+				ActuatorRisk ClassRisk() const override { return ActuatorRisk::HIGH; }
 
 			private:
 				double speed_ = 0.0;

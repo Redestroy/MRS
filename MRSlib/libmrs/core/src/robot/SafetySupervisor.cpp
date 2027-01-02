@@ -30,7 +30,7 @@ namespace MRS {
 		}
 
 		SafetySupervisor::SafetySupervisor(Task::IActionSink& inner, const Environment::Worldview& world, SafetyConfig config)
-		    : inner_(inner), w_(world), c_(config) {}
+		    : inner_(&inner), w_(world), c_(config) {}
 
 		Device::ActionStatus SafetySupervisor::Dispatch(const Device::ActionMap& action, double t) {
 			Device::ActionMap filtered = Filter(action, t);
@@ -38,7 +38,7 @@ namespace MRS {
 			for (std::size_t i = 0; i < action.entries.size(); ++i)
 				if (filtered.entries[i].action.arg != action.entries[i].action.arg) changed = true;
 			if (changed) ++changed_;
-			return inner_.Dispatch(filtered, t);
+			return inner_->Dispatch(filtered, t);
 		}
 
 		Device::ActionMap SafetySupervisor::Filter(const Device::ActionMap& action, double t) const {

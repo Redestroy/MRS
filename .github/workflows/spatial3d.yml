@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Configure
-        run: cmake -S MRSlib/libmrs -B build -DMRS_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S MRSlib/libmrs -B build -DMRS_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Linux' && '-DMRS_BUILD_MEDIA=ON' || '' }}
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build and install the libraries
         run: |
-          cmake -S MRSlib/libmrs -B build -DMRS_BUILD_TESTS=OFF -DMRS_BUILD_TOOLS=OFF -DMRS_BUILD_SIM=OFF -DMRS_BUILD_CAPI=OFF -DMRS_BUILD_ARDUPILOT=OFF -DMRS_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S MRSlib/libmrs -B build -DMRS_BUILD_TESTS=OFF -DMRS_BUILD_TOOLS=OFF -DMRS_BUILD_SIM=OFF -DMRS_BUILD_CAPI=OFF -DMRS_BUILD_ARDUPILOT=OFF -DMRS_BUILD_LINUX=OFF -DMRS_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel
           cmake --install build --config Release --prefix prefix
       - name: find_package(mrs)

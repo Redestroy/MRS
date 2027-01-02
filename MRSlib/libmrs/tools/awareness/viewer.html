@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MRS awareness viewer</title>
+<style>
+  :root { --fg: #1d2329; --muted: #67727e; --line: #dde2e7; --ok: #1f7a4d; --warn: #a8660b; --bad: #b3261e; --accent: #2f5fb3; }
+  body { font: 14px/1.4 system-ui, sans-serif; color: var(--fg); margin: 0; }
+  header { position: sticky; top: 0; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; }
+  main { padding: 8px 16px 32px; }
+  h2 { font-size: 14px; margin: 20px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  .works { color: var(--ok); } .waits, .stale { color: var(--warn); } .fails, .invalid, .fault { color: var(--bad); } .unused { color: var(--muted); }
+  #slider { flex: 1; min-width: 200px; }
+  #filter { width: 180px; }
+  .muted { color: var(--muted); }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MRS awareness</h1>
+  <input type="file" id="file" accept=".jsonl,.json,.txt">
+  <input type="range" id="slider" min="0" max="0" value="0" disabled>
+  <span id="when" class="muted">no file</span>
+  <input type="search" id="filter" placeholder="filter fields">
+</header>
+<main id="main"><p class="muted">Choose a file written by <code>mrs_inspect --json</code>: one awareness object a line.</p></main>
+<script>
+"use strict";
+let snaps = [];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const num = (v, unit = "") => (v === null || v === undefined ? "–" : (Math.abs(v) >= 100 ? v.toFixed(0) : +v.toPrecision(3)) + unit);
+
+function spark(past, kind) {
+  const w = 120, h = 18, vals = past.filter((v) => v !== null);
+  if (!vals.length) return "";
+  const lo = kind === "flag" ? 0 : Math.min(...vals), hi = kind === "flag" ? 1 : Math.max(...vals), span = hi - lo || 1;
+  const step = w / Math.max(1, past.length - 1);
+  let d = "", pen = false;
+  past.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    const x = (i * step).toFixed(1), y = (h - 2 - ((v - lo) / span) * (h - 4)).toFixed(1);
+    d += (pen ? "L" : "M") + x + " " + y + " ";
+    pen = true;
+  });
+  return `<svg width="${w}" height="${h}" role="img" aria-label="past"><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.5"/></svg>`;
+}
+
+function render() {
+  const a = snaps[+$("slider").value];
+  if (!a) return;
+  $("when").textContent = `${snaps.length} snapshots · t = ${num(a.t, " s")} · robot ${a.robot || "–"} · task ${a.task || "–"}`;
+  const f = $("filter").value.trim();
+  let html = "<h2>Sensors</h2><table><tr><th>Sensor</th><th>State</th><th>Views</th><th>Rate</th><th>Age</th><th>Note</th></tr>";
+  for (const s of a.sensors)
+    html += `<tr><td>${esc(s.name)}</td><td class="${s.fault ? "fault" : esc(s.state)}">${s.fault ? "fault" : esc(s.state)}</td><td>${esc(s.views.join(" "))}</td><td>${num(s.rate, "/s")}</td><td>${num(s.age, " s")}</td><td>${esc(s.note)}</td></tr>`;
+  html += "</table><h2>Processors</h2><table><tr><th>Processor</th><th>Reads</th><th>Views</th><th>Age</th><th>Per view</th><th>Writes</th></tr>";
+  for (const p of a.processors)
+    html += `<tr><td>${esc(p.name)}</td><td>${esc(p.reads.join(" "))}</td><td>${p.views}</td><td>${num(p.age, " s")}</td><td>${num(p.process_ms, " ms")}</td><td>${esc(p.writes.join(" "))}</td></tr>`;
+  html += "</table><h2>Fields</h2><table><tr><th>Field</th><th>Value</th><th>Age</th><th></th><th>Writer</th><th>Last minute</th></tr>";
+  for (const x of a.fields) {
+    if (f && !x.path.includes(f)) continue;
+    const state = !x.valid ? "invalid" : x.stale ? "stale" : "";
+    html += `<tr><td>${esc(x.path)}</td><td>${esc(x.value)}</td><td>${num(x.age, " s")}</td><td class="${state}">${state}</td><td>${esc(x.writer)}</td><td>${spark(x.past || [], x.kind)}</td></tr>`;
+  }
+  html += "</table><h2>Devices</h2><table><tr><th>Time</th><th>Change</th><th>Node</th><th>Detail</th></tr>";
+  for (const d of a.devices)
+    html += `<tr><td>${num(d.t, " s")}</td><td class="${d.kind === "fault" || d.kind === "unavailable" ? "fails" : ""}">${esc(d.kind)}</td><td>${esc(d.node || "–")}</td><td>${esc(d.detail)}</td></tr>`;
+  $("main").innerHTML = html + "</table>";
+}
+
+$("file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  snaps = [];
+  for (const line of text.split("\n")) {
+    const l = line.trim();
+    if (!l) continue;
+    try { snaps.push(JSON.parse(l)); } catch { /* a line that is not one object is left out */ }
+  }
+  const s = $("slider");
+  s.max = Math.max(0, snaps.length - 1);
+  s.value = s.max;
+  s.disabled = snaps.length < 2;
+  if (!snaps.length) { $("when").textContent = "no awareness lines in this file"; $("main").innerHTML = ""; return; }
+  render();
+});
+$("slider").addEventListener("input", render);
+$("filter").addEventListener("input", render);
+</script>
+</body>
+</html>

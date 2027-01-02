@@ -118,8 +118,18 @@ namespace MRS {
 				for (const Record* child : RefsFrom(a, 1)) functions.push_back(BuildFunction(*child));
 				return TaskAction::Parametric(f[0].s, std::move(functions));
 			}
+			if (a.code == "A_RUN") {
+				auto command = TaskAction::Command(f.at(0).s);
+				if (!command) throw TaskLoadError("A_RUN: the text table is full");
+				return std::move(*command);
+			}
 			const auto info = Device::FindAction(a.code);
 			if (!info) throw TaskLoadError("unsupported action " + a.code);
+			if (Device::IsTextLayout(info->layout)) {
+				const auto arg = f.size() == 1 ? Device::PackText(info->layout, f[0].s) : std::nullopt;
+				if (!arg) throw TaskLoadError(a.code + ": the text does not fit, or the text table is full");
+				return TaskAction::Leaf(Device::Action{a.code, *arg});
+			}
 			if (info->text) {
 				// An extension with a text (spec 02 §4.6): the program resolves it, or has put a number in its place.
 				if (f.size() != 1) throw TaskLoadError(a.code + " takes one text");

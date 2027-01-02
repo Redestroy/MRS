@@ -55,7 +55,7 @@ namespace MRS {
 
 		RobotController::RobotController(Device::Robot& robot, Task::BehaviourLibrary library, const Task::FunctionRegistry& registry,
 		                                 ControllerConfig config)
-		    : robot_(NotBench(robot)),
+		    : robot_(&NotBench(robot)),
 		      library_(std::move(library)),
 		      factory_(registry),
 		      c_(std::move(config)),
@@ -69,6 +69,13 @@ namespace MRS {
 			resources_.SetCapacity(robot.self.Capacity("energy_wh"));
 			executor_.SetProfile(&profile_);
 			executor_.SetTaskSource([this]() { return NextTask(); });
+			BindFcu();
+			NoteDevice({0.0, DeviceChange::Kind::BUILT, {}, std::to_string(robot.tree.Nodes().size()) + " nodes"});
+			for (const Device::DeviceNode* n : robot.tree.Nodes())
+				if (!n->Available()) NoteDevice({0.0, DeviceChange::Kind::UNAVAILABLE, n->Name(), n->FaultReason()});
+		}
+
+		void RobotController::BindFcu() {
 			if (fcu_) {
 				fcu_->SetStateSource([this](double t) -> std::optional<Device::Uav::FlightState> {
 					const auto& w = model_.world;
@@ -123,7 +130,7 @@ namespace MRS {
 				found = true;
 				// The actuators hear it at once, not at the next tick, when a new task with the same id may
 				// already have begun.
-				robot_.blocks.actuators.TaskWithdrawn(t);
+				robot_->blocks.actuators.TaskWithdrawn(t);
 			}
 			if (!found) return false;
 			states_[id] = {Task::TaskState::IDLE, Task::FailReason::NONE};
@@ -147,6 +154,7 @@ namespace MRS {
 			any_task_ = true;
 			list_done_ = false;
 			if (started_) Journal(id, "AVAILABLE", Task::TaskState::IDLE, now_);
+			arrival_[id] = now_;
 			pending_.push_back(std::move(task));
 		}
 
@@ -183,6 +191,8 @@ namespace MRS {
 				records_[id] = (*it)->ToRecord();
 				states_[id] = {Task::TaskState::IDLE, Task::FailReason::NONE};
 				if (std::find(order_.begin(), order_.end(), id) == order_.end()) order_.push_back(id);
+				arrival_[id] = now_;
+				restored_.insert(id);
 				pending_.push_front(std::move(*it));
 			}
 			any_task_ = any_task_ || !restored.empty();
@@ -212,9 +222,9 @@ namespace MRS {
 			if (header_) journal_.Header(t, c_.robot, *header_);
 			journal_.Event(t, resume_pending_ ? "restart" : "start");
 			for (const auto& task : pending_) Journal(task->Id(), "AVAILABLE", Task::TaskState::IDLE, t);
-			if (!robot_.faults.empty()) {
+			if (!robot_->faults.empty()) {
 				std::string nodes;
-				for (const auto& f : robot_.faults) nodes += (nodes.empty() ? "" : " ") + f.node;
+				for (const auto& f : robot_->faults) nodes += (nodes.empty() ? "" : " ") + f.node;
 				Raise(ControllerEvent::FAULT, t, nodes);
 			}
 			// A robot that cannot fly takes no tasks.
@@ -230,8 +240,8 @@ namespace MRS {
 
 			// 1. The fcu's armed state, then the views (spec 08 §3.1 steps 1-2).
 			if (fcu_) model_.world.SetBool("armed", fcu_->Armed(), t, "fcu");
-			Device::UpdateProviders(robot_, t);
-			auto views = robot_.blocks.sensors.Sample(t, view_from_);
+			Device::UpdateProviders(*robot_, t);
+			auto views = robot_->blocks.sensors.Sample(t, view_from_);
 			for (std::size_t k = 0; k < views.size(); ++k) health_.Add(view_from_[k]->Name(), views[k], t);
 			for (auto& v : injected_) views.push_back(std::move(v));
 			injected_.clear();
@@ -241,8 +251,8 @@ namespace MRS {
 				// 3. Events.
 				CheckSensorFaults(t);
 				HandleEvents(t);
-				// 4. The executor; its dispatch goes through the safety supervisor.
-				if (!stopped_) {
+				// 4. The executor; its dispatch goes through the safety supervisor. Nothing while paused.
+				if (!stopped_ && !paused_) {
 					// An idle robot with a pad tops up before it takes more work (spec 18 §3.5).
 					if (c_.recharge && !recharging_ && !swap_pending_ && executor_.Empty() &&
 					    model_.world.Scalar("battery.remaining", t).value_or(1.0) < c_.recharge_idle_below)
@@ -278,7 +288,7 @@ namespace MRS {
 			}
 			OnAct(t);
 			// 5. Control step of the actuators (the fcu cascade).
-			robot_.blocks.actuators.Update(t);
+			robot_->blocks.actuators.Update(t);
 			// 6. Resources.
 			resources_.Update(model_.world, t);
 			OnPostUpdate(t);
@@ -295,8 +305,16 @@ namespace MRS {
 
 		std::unique_ptr<Task::Task> RobotController::NextTask() {
 			while (!blocked_ && !pending_.empty()) {
-				auto task = std::move(pending_.front());
-				pending_.pop_front();
+				std::size_t pick = 0;
+				if (c_.selector && pending_.size() > 1 && !restored_.count(pending_.front()->Id())) {
+					std::vector<SelectorEntry> entries;
+					entries.reserve(pending_.size());
+					for (const auto& p : pending_) entries.push_back({p.get(), arrival_.count(p->Id()) ? arrival_.at(p->Id()) : now_});
+					pick = std::min(c_.selector->Select(entries, model_.world, now_), pending_.size() - 1);
+				}
+				auto task = std::move(pending_[pick]);
+				pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(pick));
+				restored_.erase(task->Id());
 				if (!Admissible(*task)) {
 					const std::string id = task->Id();
 					states_[id] = {Task::TaskState::FAILED, Task::FailReason::IMPOSSIBLE};
@@ -317,7 +335,7 @@ namespace MRS {
 		std::vector<SensorStatus> RobotController::SensorReport(double t) const {
 			std::vector<SensorStatus> out;
 			const auto report = health_.Report(t);
-			for (const Device::DeviceNode* node : robot_.tree.Nodes()) {
+			for (const Device::DeviceNode* node : robot_->tree.Nodes()) {
 				const auto* sensor = dynamic_cast<const Device::Sensor*>(node);
 				if (!sensor || !node->Available()) continue;
 				SensorStatus s;
@@ -342,6 +360,7 @@ namespace MRS {
 				const bool known = std::any_of(sensor_faults_.begin(), sensor_faults_.end(), [&](const auto& f) { return f.node == h.sensor; });
 				if (known) continue;
 				sensor_faults_.push_back({h.sensor, "stuck " + h.code});
+				NoteDevice({t, DeviceChange::Kind::FAULT, h.sensor, "stuck " + h.code});
 				Raise(ControllerEvent::FAULT, t, h.sensor + " stuck");
 				changed = true;
 			}
@@ -351,25 +370,25 @@ namespace MRS {
 		void RobotController::NarrowProfile(double t) {
 			// The view codes that only faulty sensors give are lost, and with them the fields that need them.
 			std::set<std::string> lost;
-			for (const auto& c : robot_.self.capabilities) {
+			for (const auto& c : robot_->self.capabilities) {
 				if (c.kind != Device::CapabilityKind::View) continue;
 				const bool faulty = std::any_of(sensor_faults_.begin(), sensor_faults_.end(), [&](const auto& f) { return f.node == c.node; });
 				if (faulty) lost.insert(c.code);
 			}
-			for (const auto& c : robot_.self.capabilities) {
+			for (const auto& c : robot_->self.capabilities) {
 				if (c.kind != Device::CapabilityKind::View) continue;
 				const bool faulty = std::any_of(sensor_faults_.begin(), sensor_faults_.end(), [&](const auto& f) { return f.node == c.node; });
 				if (!faulty) lost.erase(c.code);
 			}
 			const Environment::ProcessorCatalog catalog = c_.processors ? c_.processors->Catalog() : Environment::ProcessorCatalog::Default();
 			std::set<std::string> views;
-			for (const auto& v : robot_.self.views)
+			for (const auto& v : robot_->self.views)
 				if (!lost.count(v)) views.insert(v);
 			const auto kept = catalog.Resolve(views).fields;
-			profile_ = robot_.self.ToProfile();
+			profile_ = robot_->self.ToProfile();
 			auto narrow = [&](std::set<std::string>& fields) {
 				for (auto it = fields.begin(); it != fields.end();)
-					it = robot_.self.fields.count(*it) && !kept.count(*it) && *it != "zone" ? fields.erase(it) : std::next(it);
+					it = robot_->self.fields.count(*it) && !kept.count(*it) && *it != "zone" ? fields.erase(it) : std::next(it);
 			};
 			narrow(profile_.fields);
 			if (profile_.measured) narrow(*profile_.measured);
@@ -379,7 +398,7 @@ namespace MRS {
 				const std::string id = current_id_;
 				current_ = nullptr;
 				current_id_.clear();
-				robot_.blocks.actuators.TaskWithdrawn(t);
+				robot_->blocks.actuators.TaskWithdrawn(t);
 				states_[id] = {Task::TaskState::FAILED, Task::FailReason::IMPOSSIBLE};
 				task_log_.push_back({t, {id, Task::TaskState::FAILED, Task::FailReason::IMPOSSIBLE, false}});
 				Journal(id, "FAILED", Task::TaskState::FAILED, t);
@@ -389,9 +408,70 @@ namespace MRS {
 		}
 
 		void RobotController::ClearSensorFaults() {
+			if (!sensor_faults_.empty()) NoteDevice({now_, DeviceChange::Kind::CLEARED, {}, std::to_string(sensor_faults_.size()) + " faults"});
 			sensor_faults_.clear();
 			health_.Clear();
-			profile_ = robot_.self.ToProfile();
+			profile_ = robot_->self.ToProfile();
+		}
+
+		const char* DeviceChangeName(DeviceChange::Kind k) {
+			switch (k) {
+			case DeviceChange::Kind::BUILT: return "built";
+			case DeviceChange::Kind::ADDED: return "added";
+			case DeviceChange::Kind::REMOVED: return "removed";
+			case DeviceChange::Kind::REPLACED: return "replaced";
+			case DeviceChange::Kind::UNAVAILABLE: return "unavailable";
+			case DeviceChange::Kind::AVAILABLE: return "available";
+			case DeviceChange::Kind::FAULT: return "fault";
+			case DeviceChange::Kind::CLEARED: return "cleared";
+			}
+			return "?";
+		}
+
+		void RobotController::NoteDevice(DeviceChange c) {
+			device_history_.push_back(std::move(c));
+			while (device_history_.size() > kDeviceHistory) device_history_.pop_front();
+		}
+
+		bool RobotController::Rebuild(Device::Robot& robot, double t, std::string* why) {
+			auto fail = [&](std::string reason) {
+				if (why) *why = std::move(reason);
+				return false;
+			};
+			if (robot.bench) return fail("a bench robot cannot be given to a RobotController (spec 16 §8.1)");
+			if (&robot == robot_) return fail("the same robot");
+			if (!executor_.Empty()) return fail("a task is running");
+			if (paused_) return fail("paused");
+
+			// What changed, by node name.
+			std::map<std::string, const Device::DeviceNode*> before, after;
+			for (const Device::DeviceNode* n : robot_->tree.Nodes()) before[n->Name()] = n;
+			for (const Device::DeviceNode* n : robot.tree.Nodes()) after[n->Name()] = n;
+			NoteDevice({t, DeviceChange::Kind::BUILT, {}, std::to_string(after.size()) + " nodes"});
+			for (const auto& [name, n] : before)
+				if (!after.count(name)) NoteDevice({t, DeviceChange::Kind::REMOVED, name, n->TypeKey()});
+			for (const auto& [name, n] : after) {
+				const auto old = before.find(name);
+				if (old == before.end()) NoteDevice({t, DeviceChange::Kind::ADDED, name, n->TypeKey()});
+				else if (old->second->TypeKey() != n->TypeKey()) NoteDevice({t, DeviceChange::Kind::REPLACED, name, n->TypeKey()});
+				const bool was = old != before.end() && old->second->Available();
+				if (!n->Available() && (old == before.end() || was)) NoteDevice({t, DeviceChange::Kind::UNAVAILABLE, name, n->FaultReason()});
+				if (n->Available() && old != before.end() && !was) NoteDevice({t, DeviceChange::Kind::AVAILABLE, name, n->TypeKey()});
+			}
+
+			if (fcu_) fcu_->SetStateSource(nullptr);
+			robot_ = &robot;
+			fcu_ = FindFcu(robot);
+			model_.Rechain(robot.self.views, c_.world, c_.processors);
+			safety_.SetInner(robot.blocks.actuators);
+			safety_.SetConfig(SafetyFor(fcu_, c_.safety));
+			resources_.SetCapacity(robot.self.Capacity("energy_wh"));
+			sensor_faults_.clear();
+			health_.Clear();
+			view_from_.clear();
+			profile_ = robot.self.ToProfile();
+			BindFcu();
+			return true;
 		}
 
 		bool RobotController::Admissible(const Task::Task& task) const {
@@ -402,10 +482,10 @@ namespace MRS {
 		}
 
 		bool RobotController::FlightCritical() const {
-			for (const auto& f : robot_.faults)
+			for (const auto& f : robot_->faults)
 				for (const char* n : kFlightCritical)
 					if (Device::NameMatches(f.node, n)) return true;
-			return fcu_ && !robot_.self.Provides("pose.enu");
+			return fcu_ && !robot_->self.Provides("pose.enu");
 		}
 
 		void RobotController::IdleAtLayer(double t) {
@@ -447,9 +527,28 @@ namespace MRS {
 			if (event_listener_) event_listener_(events_.back());
 		}
 
+		bool RobotController::PauseTask(double t) {
+			if (stopped_ || paused_) return false;
+			paused_ = true;
+			executor_.Pause(t);
+			robot_->blocks.actuators.Pause(t);
+			journal_.Event(t, "pause");
+			return true;
+		}
+
+		bool RobotController::ResumeTask(double t) {
+			if (!paused_) return false;
+			paused_ = false;
+			executor_.Resume(t);
+			robot_->blocks.actuators.Resume(t);
+			journal_.Event(t, "resume");
+			return true;
+		}
+
 		void RobotController::PushSafety(const std::string& name) {
 			const Task::BehaviourEntry* entry = library_.ByName(name);
 			if (!entry) return;
+			if (paused_) ResumeTask(now_);  // safety does not wait for a paused task
 			auto task = entry->behaviour->Clone();
 			task->SetId(kSafetyPrefix + name);
 			executor_.Push(std::move(task));

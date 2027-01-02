@@ -33,6 +33,7 @@ add_library(mrs_core STATIC
 	src/world/Neighbours.cpp
 	src/world/WorldviewRequirements.cpp
 	src/task/Condition.cpp
+	src/task/ConditionText.cpp
 	src/task/Function.cpp
 	src/task/TaskAction.cpp
 	src/task/Task.cpp
@@ -43,6 +44,8 @@ add_library(mrs_core STATIC
 	src/robot/SafetySupervisor.cpp
 	src/robot/TaskJournal.cpp
 	src/robot/RobotController.cpp
+	src/robot/TaskSelector.cpp
+	src/robot/Awareness.cpp
 	src/comm/Messenger.cpp
 )
 target_include_directories(mrs_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)

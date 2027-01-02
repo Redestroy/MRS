@@ -107,9 +107,50 @@ Effect on the WP6 runs (spec 10; even dispatch, 30 tasks, cluster, multicluster 
 
 *Future mode (JB, not in version 0.1):* idle robots land and climb back to their layer only to hear from task dispatch, depending on the radio's range and on whether there is a signal at ground level.
 
+### 3.1b Pause and resume (BB plan P4, JB 2027-01-02)
+
+`PauseTask(t)` holds the running task; `ResumeTask(t)` goes on with it. While paused, step 4 does nothing: the executor keeps its stack and takes no new task, and the idle-at-layer move (§3.1a) does not run. Steps 1–3, 5 and 6 go on, so the worldview stays fresh and events are still raised. A safety behaviour (a return home, a landing, §5) does not wait for the task: pushing one resumes the controller first.
+
+Time while paused:
+
+- A_W, C_W, the start UNKNOWN timeout and the A_SY wait measure from the times the executor keeps for the task. Resume moves those times by the pause, so a wait pauses alongside its action and goes on where it stopped.
+- C_T is a moment on the mission clock, used to coordinate tasks across robots. It keeps its original value, so a `wait_until` behaviour may end during the pause or at once after it.
+
+Actuators: on pause every actuator gets `Actuator::OnPause(t)`, on resume `OnResume(t)`; both do nothing in the base class. Each actuator has a risk, `LOW` by default. A class is `HIGH` when it says so (`ClassRisk()`), and any actuator is `HIGH` when its definition sets `risk high`. Building the actuator block fails (`BuildError`) for a `HIGH` actuator whose class does not override both handlers and return true from `HandlesPause()`. The rotor motors and the flight control unit are `HIGH`: on pause the `fcu` holds its position (as on a setpoint timeout, §2.2), and the motors follow it.
+
+The journal records `J_E pause` and `J_E resume` (spec 06 §8). A resume from the journal (§7) does not restore a pause: the robot starts running.
+
 ### 3.2 Task list (WP4 only)
 
 Tasks are added from task strings (`.mrst` text). The executor's task source hands out the next one in order unless new tasks are blocked (battery low, swap). A task that fails the static checks (spec 03 §5), or whose target (a `C_P3` anywhere in it) lies outside the geofence shrunk by `fence_margin` or below `min_alt` (§5), ends at once as `FAILED` with reason `IMPOSSIBLE`. The shrunk box is used because the supervisor would clamp the robot short of a target in the margin, and the task's position condition could then never hold. In WP5 the MRS layer replaces this list.
+
+### 3.2a Task selector (BB plan P6, JB 2027-01-02)
+
+`ControllerConfig::selector` (`Robot::ITaskSelector`) chooses which list task runs next, each time the executor asks for one. It is one robot's choice only: it never switches a running task, does not retry, sends no messages and knows no peers. Choosing among robots stays with the MRS layer's allocators (spec 09), which feed the list one task at a time, so a selector changes nothing there.
+
+- No selector, or `OrderSelector`: the list in order, as before.
+- `PrioritySelector(size)`: the highest base × size_est, with base the task's effective priority (spec 03 §2). Ties go to the earlier task. Without a size function size_est is 1. `Algorithms::SpatialSize(config)` gives a1·Δt + a2/(Δs3 + ε) from spec 09 §4, without the energy, claim and peer terms.
+
+Tasks restored from a journal (§7) still go first, in the order the journal gives.
+
+### 3.5 Rebuild and device history (BB plan P5, JB 2027-01-02)
+
+A device tree is fixed once built (spec 04), so a hot-plugged or lost device means a new tree. `Rebuild(robot, t)` puts the controller on it, only while the executor is empty and the controller is not paused; otherwise it refuses and says why. The program builds the new tree first (the old one may have to release ports before), and keeps the old one alive until the call returns.
+
+What stays: the worldview and its past, the journal, the behaviour library, the task list and states, the mission. What is made anew from the new tree: the processor chain (processors and taps added by hand must be added again), the capability profile, the safety supervisor's actuators, the flight control unit binding and sensor health. A sensor that was a fault (spec 05 §7) and is found again is judged anew, as with a rescan. Fields no processor writes any more are not erased: they go stale and age out under their `max_age`, so a task needing them waits or is not taken, as with any old field.
+
+`DeviceHistory()` lists every change of the robot's devices, oldest first, at most 512: `built` (with the node count), `added`, `removed`, `replaced` (same name, other class), `unavailable` and `available` (spec 04 §6.3), `fault` (a stuck sensor past `stuck_fault`) and `cleared` (`ClearSensorFaults`). `mrs_inspect` (spec 07) prints it.
+
+### 3.6 Awareness (BB plan T4, JB 2027-01-02)
+
+`Robot::Inspect(controller, t, options)` says what the robot is aware of, from the health report (spec 05 §7), the processor measurements (spec 05 §5.4) and the worldview with its past:
+
+- **sensors**: state `works`, `waits` (no view yet), `fails` (a problem, late, stuck or a fault) or `unused`, with their view codes, rate, the age of the newest view and a note;
+- **processors**: what they read and write, views processed, age of the last view, time per view and per tick;
+- **fields**: value, age, valid, stale, writer, and the last `past_seconds` (60) in `parts` (30) equal parts, oldest first: the newest number of each part, 0/1 for a flag, empty where there was none (limited by the history capacity, spec 05 §5.4);
+- **devices**: the device history (§3.5).
+
+`AwarenessText` writes a table for a terminal and `AwarenessJson` one JSON object (layout in `tools/awareness/README.md`). `mrs_inspect` runs a robot definition in the test simulator and writes either, once or every few seconds; `tools/awareness/viewer.html` shows a file of JSON lines in a browser, with a slider through the snapshots and a sparkline per field. Visualisers stay separate programs in `tools/`. Later (JB): a configurable world-model pipeline (processor inputs, outputs and chaining) with a small processor library.
 
 ## 4. Events
 

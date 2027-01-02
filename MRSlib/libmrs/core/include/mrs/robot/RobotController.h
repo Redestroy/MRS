@@ -16,6 +16,7 @@
 #include "mrs/robot/Resources.h"
 #include "mrs/robot/SafetySupervisor.h"
 #include "mrs/robot/TaskJournal.h"
+#include "mrs/robot/TaskSelector.h"
 #include "mrs/task/BehaviourLibrary.h"
 #include "mrs/task/TaskExecutor.h"
 #include "mrs/task/TaskFactory.h"
@@ -42,6 +43,16 @@ namespace MRS {
 			std::vector<Environment::ViewHealth> views;  // of the codes it has given so far
 		};
 
+		// One change of the robot's devices (spec 08 §3.5): what the history of its tree shows.
+		struct DeviceChange {
+			enum class Kind { BUILT, ADDED, REMOVED, REPLACED, UNAVAILABLE, AVAILABLE, FAULT, CLEARED };
+			double t = 0.0;
+			Kind kind = Kind::BUILT;
+			std::string node;    // empty for BUILT and CLEARED
+			std::string detail;  // the class key, a fault reason, the node count
+		};
+		const char* DeviceChangeName(DeviceChange::Kind k);
+
 		struct LoggedTaskEvent {
 			double t;
 			Task::TaskEvent event;
@@ -59,6 +70,8 @@ namespace MRS {
 			const Environment::ProcessorRegistry* processors = nullptr;
 			// How the sensors are judged (spec 05 §7), and when a stuck one becomes a fault.
 			Environment::SensorHealthConfig health;
+			// Which list task runs next (spec 08 §3.2a). Null: the list in order (OrderSelector).
+			std::shared_ptr<ITaskSelector> selector;
 			// Recharge at a charging pad instead of landing at home for a swap (spec 18 §3.5). The
 			// pad comes from the MRS layer (zone.pad.*); without one the robot swaps as before.
 			bool recharge = false;
@@ -111,6 +124,15 @@ namespace MRS {
 			// The capability profile tasks are checked against.
 			const Task::CapabilityProfile& Profile() const { return profile_; }
 
+			// Pauses the running task (spec 08 §3.1b): the executor holds, every actuator gets OnPause, and
+			// no new task starts. The worldview, events and the safety supervisor go on; a safety behaviour
+			// (a return, a landing) resumes the robot first. False when stopped or already paused.
+			bool PauseTask(double t);
+			// Goes on where the task stopped: waits (A_W, C_W) continue, C_T keeps its moment, and the
+			// actuators get OnResume. False when not paused.
+			bool ResumeTask(double t);
+			bool Paused() const { return paused_; }
+
 			// One tick of spec 08 §3.1 at time t; the platform owns the outer loop.
 			void Tick(double t);
 			// Stops task execution; the actuators keep their control loop.
@@ -136,6 +158,19 @@ namespace MRS {
 			// at the start, and the sensors are judged anew. A new tree starts without them anyway.
 			void ClearSensorFaults();
 
+			// Puts the controller on a new device tree (spec 08 §3.5), e.g. after a hot-plugged device. Only
+			// while the executor is empty and the controller is not paused: returns false, with `why`,
+			// otherwise. The worldview and its past, the journal, the library, the task list and the
+			// device history stay; the processor chain, the capability profile and sensor health are
+			// made anew from the new tree, so a sensor that is found again is no longer a fault. Fields
+			// that no processor writes any more are not erased: they go stale. Processors and taps added
+			// to Model().chain by hand must be added again. The old robot must outlive this call; the
+			// controller keeps a reference to the new one.
+			bool Rebuild(Device::Robot& robot, double t, std::string* why = nullptr);
+			// Every change of the robot's devices, oldest first (at most `kDeviceHistory`).
+			const std::deque<DeviceChange>& DeviceHistory() const { return device_history_; }
+			static constexpr std::size_t kDeviceHistory = 512;
+
 			// The last state of a task of the list, by id.
 			std::optional<Task::TaskState> StateOf(const std::string& id) const;
 			std::optional<Task::FailReason> FailReasonOf(const std::string& id) const;
@@ -149,7 +184,7 @@ namespace MRS {
 			SafetySupervisor& Safety() { return safety_; }
 			ResourceManager& Resources() { return resources_; }
 			Device::Uav::FlightControlUnit* Fcu() { return fcu_; }
-			Device::Robot& DeviceSide() { return robot_; }
+			Device::Robot& DeviceSide() { return *robot_; }
 
 		protected:
 			// Life cycle hooks (spec 08 §3), in the order they run. OnInit and OnStart run once,
@@ -180,7 +215,10 @@ namespace MRS {
 			void CheckSensorFaults(double t);
 			void NarrowProfile(double t);
 
-			Device::Robot& robot_;
+			void BindFcu();
+			void NoteDevice(DeviceChange c);
+
+			Device::Robot* robot_;
 			Task::BehaviourLibrary library_;
 			Task::TaskFactory factory_;
 			ControllerConfig c_;
@@ -199,6 +237,8 @@ namespace MRS {
 
 			// The task list.
 			std::deque<std::unique_ptr<Task::Task>> pending_;
+			std::map<std::string, double> arrival_;  // list task id → when it was added
+			std::set<std::string> restored_;         // from a journal: they go first, in order
 			std::map<std::string, Protocol::Record> records_;  // every task of the list, by id
 			std::map<std::string, std::pair<Task::TaskState, Task::FailReason>> states_;
 			std::vector<std::string> order_;                   // ids in the order they were added
@@ -210,6 +250,7 @@ namespace MRS {
 			// Events.
 			bool blocked_ = false, swap_pending_ = false, returning_ = false, swap_landed_ = false;
 			bool recharging_ = false;
+			bool paused_ = false;
 			void PushRecharge(double t);
 			bool crit_prev_ = false, low_prev_ = false, fence_prev_ = true, failsafe_prev_ = false;
 			std::vector<RaisedEvent> events_;
@@ -225,6 +266,7 @@ namespace MRS {
 			Environment::SensorHealth health_;
 			std::vector<const Device::DeviceNode*> view_from_;
 			std::vector<Device::Fault> sensor_faults_;
+			std::deque<DeviceChange> device_history_;
 		};
 	}
 }

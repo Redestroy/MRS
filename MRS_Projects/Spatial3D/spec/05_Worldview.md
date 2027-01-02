@@ -247,12 +247,24 @@ Every view code starts with the slot `num stamp` (mission time of the informatio
 | `V_FLD` | `id path`, `num value` | a world field a peer shared (WP11, spec 15 §2.2) |
 | `V_LMK` | `id type`, `id totem` (`_` = unknown), `num az`, `num el`, `num range`, `num sigma_az`, `num sigma_el`, `num sigma_r`, `num fused` | landmark (totem) sensor; az clockwise from north, rad; −1 = not measured (spec 19 §6.1) |
 | `V_P2` | `num x`, `num y`, `num yaw` | legacy 2D pose (E-puck) |
+| `V_IMG` | `int width`, `int height`, `id format`, `str ref` | camera: one frame (§6.1) |
+| `V_AUD` | `int rate`, `int channels`, `int samples`, `str ref` | microphone: a stretch of sound without gaps (§6.2) |
 
 **View matching (`C_V`)** in version 0.1 is defined only for:
 * `V_DET`: TRUE when the worldview holds a detection of the same class within 2 m of the given position. The stamp in the condition is ignored.
 * `V_PEER`: TRUE when the worldview holds fresh state for that robot id. The other slots are ignored.
 
 Other view codes in a `C_V` condition are a parse error in version 0.1; use `C_P3`, `C_H` or `C_m` instead.
+
+### 6.1 Pictures (`V_IMG`, plan BB P3, 2027-01-02)
+
+In memory, `View::values` are the width and height, `View::text` the format, `View::label` the reference and `View::payload` the frame. The payload is shared: every processor that gets the view sees the same bytes, and a processor that keeps a frame keeps the pointer, not a copy. The record carries no frame, only where it is kept (`ref`, empty when only in memory), so that a view stays small in logs and messages. Formats of version 0.1: `jpeg` (a JPEG file), `gray8` and `rgb8` (rows of 1 or 3 bytes a pixel). The stamp is when the frame was taken.
+
+*Open for later (JB):* frames in GPU (CUDA) memory and where they are routed inside the robot, when a world field holds a deep copy of a frame, and high-quality transfer out of the robot, to storage or through a communication device. A new format id and a reference are enough to add each without changing the record.
+
+### 6.2 Sound (`V_AUD`, plan BB P3, 2027-01-02)
+
+`View::values` are the sample rate, the number of channels and the samples per channel; the payload holds the samples as 16-bit signed integers, little endian, channels interleaved (`SoundView`, `SoundSamples`). The stamp is the time of the first sample. As for pictures, the record carries only the reference.
 
 `Environment::ViewTable()` holds this table as data: the names of `View::values` in order, and what `View::text` and `View::label` hold.
 

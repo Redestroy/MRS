@@ -49,6 +49,11 @@ namespace MRS {
 				// Flying or taking off: hold where it is (A_HD 0), as when velocity setpoints stop. Landing
 				// goes on.
 				void OnTimeout(double t) override;
+				// A pause holds where it is, as a timeout does; the resumed task sends its setpoints again
+				// (spec 08 §3.1b).
+				void OnPause(double t) override { OnTimeout(t); }
+				void OnResume(double) override {}
+				bool HandlesPause() const override { return true; }
 				std::vector<const DeviceNode*> DependsOn() const override;
 
 				void SetMotors(std::array<RotorMotor*, 4> motors) { motors_ = motors; }
@@ -67,6 +72,7 @@ namespace MRS {
 
 			protected:
 				void OnConfigure() override;
+				ActuatorRisk ClassRisk() const override { return ActuatorRisk::HIGH; }
 
 				// For flight controllers that run elsewhere (spec 14 §4): the same actions, gains and
 				// state, with their own Apply and Update.

@@ -1,6 +1,7 @@
 // What a program that embeds libmrs adds to it (spec 02 §4.6, spec 05 §5.4, §5.5-§7): extension actions,
 // processors of its own, processor measurements and view taps, the past of true/false and id fields, the
 // view table and sensor health. Written for the BB head node, which needs all of them.
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -13,6 +14,7 @@
 #include "mrs/device/Robot.h"
 #include "mrs/protocol/Parser.h"
 #include "mrs/protocol/Writer.h"
+#include "mrs/robot/Awareness.h"
 #include "mrs/robot/RobotController.h"
 #include "mrs/task/TaskFactory.h"
 #include "mrs/world/ProcessorRegistry.h"
@@ -82,9 +84,11 @@ namespace {
 			++withdrawn;
 			running = 0;
 		}
+		void OnPause(double) override { ++paused; }
+		void OnResume(double) override { ++resumed; }
 		std::uint64_t running = 0;
 		bool dispatched = false;
-		int withdrawn = 0;
+		int withdrawn = 0, paused = 0, resumed = 0;
 
 	protected:
 		void OnConfigure() override {
@@ -126,7 +130,7 @@ namespace {
 		std::unique_ptr<Robot::RobotController> controller;
 		double t = 0.0;
 
-		explicit Bot(Environment::SensorHealthConfig health = {}) {
+		explicit Bot(Environment::SensorHealthConfig health = {}, std::shared_ptr<Robot::ITaskSelector> selector = {}) {
 			RegisterTestActions();
 			Device::RegisterBaseDevices(devices);
 			devices.Register<TestCamera>("cam.test");
@@ -139,6 +143,7 @@ namespace {
 			Robot::ControllerConfig config;
 			config.processors = &processors;
 			config.health = std::move(health);
+			config.selector = std::move(selector);
 			controller = std::make_unique<Robot::RobotController>(*robot, Task::BehaviourLibrary{}, functions, config);
 		}
 		TestCamera& Camera() { return *dynamic_cast<TestCamera*>(robot->tree.Find("cam")); }
@@ -382,4 +387,189 @@ TEST_CASE("cancelling the running task stops its actuator at once") {
 	CHECK(bot.controller->CancelTask("op.1", bot.t));
 	CHECK(bot.Runner().withdrawn == 1);
 	CHECK(bot.Runner().running == 0u);
+}
+
+TEST_CASE("the controller pauses and resumes a task with its actuators (spec 08 §3.1b)") {
+	Bot bot;
+	bot.controller->AddTasks(kTask);
+	bot.Run(1.0);
+	REQUIRE(bot.Runner().running != 0);
+	CHECK(bot.controller->PauseTask(bot.t));
+	CHECK_FALSE(bot.controller->PauseTask(bot.t));  // already paused
+	CHECK(bot.controller->Paused());
+	CHECK(bot.Runner().paused == 1);
+	bot.Run(1.0);
+	CHECK(bot.Runner().running == 0);  // nothing dispatched while paused
+	CHECK(bot.controller->CurrentTask() == "op.1");  // the task is still there
+	CHECK(bot.controller->ResumeTask(bot.t));
+	CHECK_FALSE(bot.controller->ResumeTask(bot.t));
+	CHECK(bot.Runner().resumed == 1);
+	bot.Run(0.3);
+	CHECK(bot.Runner().running != 0);
+}
+
+namespace {
+	class HighRiskArm : public Device::Actuator {
+	public:
+		Device::ActionStatus Apply(const Device::Action&, double) override { return Device::ActionStatus::DONE; }
+		void Update(double) override {}
+
+	protected:
+		void OnConfigure() override { Declare(Device::Capability::Act("A_XBEEP")); }
+		Device::ActuatorRisk ClassRisk() const override { return Device::ActuatorRisk::HIGH; }
+	};
+	class SafeArm : public HighRiskArm {
+	public:
+		void OnPause(double) override {}
+		void OnResume(double) override {}
+		bool HandlesPause() const override { return true; }
+	};
+
+	void BuildWith(const char* line) {
+		RegisterTestActions();
+		Device::DeviceRegistry devices;
+		Device::RegisterBaseDevices(devices);
+		devices.Register<TestRunner>("runner.test");
+		devices.Register<HighRiskArm>("arm.high");
+		devices.Register<SafeArm>("arm.safe");
+		Test::MockPlatform platform;
+		const std::string def = std::string("D: D_H bot head.default 2 robot_type test id 1 D_1/\n") + line;
+		(void)Device::BuildRobot(def, devices, platform);
+	}
+}
+
+TEST_CASE("a high-risk actuator must define its own pause and resume (spec 04, spec 08 §3.1b)") {
+	CHECK_NOTHROW(BuildWith("D_1: D_A runner runner.test 0/\n"));
+	CHECK_THROWS_AS(BuildWith("D_1: D_A runner runner.test 1 risk high/\n"), BuildError);  // risk from the definition
+	CHECK_THROWS_AS(BuildWith("D_1: D_A arm arm.high 0/\n"), BuildError);                  // risk from the class
+	CHECK_NOTHROW(BuildWith("D_1: D_A arm arm.safe 0/\n"));
+}
+
+TEST_CASE("a task selector picks the next list task (spec 08 §3.2a)") {
+	// Three tasks that end when cam.frame reaches a value, so each runs for a short while.
+	auto list = [](int a, int b, int c) {
+		std::string s;
+		const int p[] = {a, b, c};
+		for (int i = 0; i < 3; ++i) {
+			const std::string id = "op." + std::to_string(i + 1);
+			s += "T: T_A " + id + " " + std::to_string(p[i]) + " 0 C_1 C_2 A_1..2/\nC_1: C_N/\nC_2: C_N/\nA_1: A_XBEEP 1 1/\nA_2: A_N/\n";
+		}
+		return s;
+	};
+	auto run = [&](std::shared_ptr<Robot::ITaskSelector> selector) {
+		Bot bot({}, std::move(selector));
+		std::vector<std::string> order;
+		bot.controller->SetTaskListener([&](const Task::TaskEvent& e, double) {
+			if (e.state == Task::TaskState::IN_PROGRESS) order.push_back(e.task_id);
+		});
+		bot.controller->AddTasks(list(1, 3, 2));
+		bot.Run(3.0);
+		return order;
+	};
+	CHECK(run(nullptr) == std::vector<std::string>{"op.1", "op.2", "op.3"});
+	CHECK(run(std::make_shared<Robot::OrderSelector>()) == std::vector<std::string>{"op.1", "op.2", "op.3"});
+	CHECK(run(std::make_shared<Robot::PrioritySelector>()) == std::vector<std::string>{"op.2", "op.3", "op.1"});
+	// A size function weighs in: op.1 is 10× "closer".
+	auto size = [](const Task::Task& t, const Environment::Worldview&, double, double) { return t.Id() == "op.1" ? 10.0 : 1.0; };
+	CHECK(run(std::make_shared<Robot::PrioritySelector>(size)) == std::vector<std::string>{"op.1", "op.2", "op.3"});
+}
+
+TEST_CASE("a controller moves to a rebuilt device tree while idle (spec 08 §3.5)") {
+	Environment::SensorHealthConfig config;
+	config.stuck_codes = {"V_XCAM"};
+	config.stuck_fault = 2.0;
+	Bot bot(config);
+	bot.controller->AddTasks(kTask);
+	bot.Run(1.0);
+	REQUIRE(bot.controller->CurrentTask() == "op.1");
+
+	// A new tree: the camera came back on a rescan and an arm was plugged in.
+	const char* definition = "D: D_H bot head.default 2 robot_type test id 1 D_1/\n"
+	                         "D_1: D_X body group.default 0 D_1..3/\n"
+	                         "D_1: D_S cam cam.test 0/\n"
+	                         "D_2: D_A runner runner.test 0/\n"
+	                         "D_3: D_A spare arm.safe 0/\n";
+	bot.devices.Register<SafeArm>("arm.safe");
+	const auto catalog = bot.processors.Catalog();
+	Device::BuildOptions options;
+	options.catalog = &catalog;
+	auto next = std::make_unique<Device::Robot>(Device::BuildRobot(definition, bot.devices, bot.platform, options));
+
+	std::string why;
+	CHECK_FALSE(bot.controller->Rebuild(*next, bot.t, &why));  // op.1 runs
+	CHECK(why == "a task is running");
+
+	// The camera freezes: stuck, then a fault that dumps op.1.
+	bot.Camera().frozen = true;
+	bot.Run(12.0);
+	REQUIRE(bot.controller->SensorFaults().size() == 1);
+	CHECK(bot.controller->StateOf("op.1") == Task::TaskState::FAILED);
+	const double frame = *bot.controller->World().Scalar("cam.frame", bot.t);
+
+	REQUIRE(bot.controller->Rebuild(*next, bot.t, &why));
+	auto old = std::move(bot.robot);
+	bot.robot = std::move(next);
+	CHECK(bot.controller->SensorFaults().empty());      // judged anew
+	CHECK(&bot.controller->DeviceSide() == bot.robot.get());
+	CHECK(bot.controller->World().Scalar("cam.frame", bot.t) == frame);  // the worldview stays
+
+	const auto& history = bot.controller->DeviceHistory();
+	auto has = [&](Robot::DeviceChange::Kind k, const std::string& node) {
+		return std::any_of(history.begin(), history.end(), [&](const auto& c) { return c.kind == k && c.node == node; });
+	};
+	CHECK(history.front().kind == Robot::DeviceChange::Kind::BUILT);
+	CHECK(has(Robot::DeviceChange::Kind::FAULT, "body.cam"));
+	CHECK(has(Robot::DeviceChange::Kind::ADDED, "body.spare"));
+	CHECK_FALSE(has(Robot::DeviceChange::Kind::REMOVED, "body.cam"));
+
+	// The new tree runs tasks: the new camera gives frames again.
+	bot.controller->AddTasks("T: T_A op.2 1 0 C_1 C_2 A_1/\nC_1: C_N/\nC_2: C_m cam.frame ge 0 0/\nA_1: A_XRUN \"again\"/\n");
+	bot.Run(1.0);
+	CHECK(bot.controller->CurrentTask() == "op.2");
+	CHECK(bot.Runner().running != 0u);
+	old.reset();
+}
+
+TEST_CASE("the awareness of a robot: sensors, processors, fields, devices (spec 08 §3.6)") {
+	Bot bot;
+	bot.controller->World().SetHistoryCapacity(1000);
+	bot.controller->AddTasks(kTask);
+	bot.Run(3.0);
+	Robot::InspectOptions options;
+	options.past_seconds = 6.0;  // four parts of 1.5 s: the first two before the robot ran
+	options.parts = 4;
+	auto a = Robot::Inspect(*bot.controller, bot.t, options);
+	CHECK(a.task == "op.1");
+	REQUIRE(a.sensors.size() == 1);
+	CHECK(a.sensors[0].name == "body.cam");
+	CHECK(a.sensors[0].state == Robot::SensorLine::State::WORKS);
+	CHECK(a.sensors[0].views == std::vector<std::string>{"V_XCAM"});
+	const auto frames = std::find_if(a.processors.begin(), a.processors.end(), [](const auto& p) { return p.name == "TestFrames"; });
+	REQUIRE(frames != a.processors.end());
+	CHECK(frames->views >= 25u);
+	const auto field = std::find_if(a.fields.begin(), a.fields.end(), [](const auto& f) { return f.path == "cam.frame"; });
+	REQUIRE(field != a.fields.end());
+	CHECK(field->kind == Robot::FieldLine::Kind::NUMBER);
+	CHECK(field->writer == "TestFrames");
+	REQUIRE(field->past.size() == 4);
+	CHECK_FALSE(field->past[0]);  // before the robot ran
+	CHECK(field->past[3]);
+	const auto odd = std::find_if(a.fields.begin(), a.fields.end(), [](const auto& f) { return f.path == "cam.odd"; });
+	REQUIRE(odd != a.fields.end());
+	CHECK(odd->kind == Robot::FieldLine::Kind::FLAG);
+	CHECK(odd->past[3]);
+	REQUIRE_FALSE(a.devices.empty());
+	CHECK(a.devices.front().kind == Robot::DeviceChange::Kind::BUILT);
+
+	bot.Camera().silent = true;
+	bot.Run(5.0);
+	a = Robot::Inspect(*bot.controller, bot.t, options);
+	CHECK(a.sensors[0].state == Robot::SensorLine::State::FAILS);
+	CHECK(a.sensors[0].note == "no stream");
+
+	const std::string json = Robot::AwarenessJson(a);
+	CHECK(json.front() == '{');
+	CHECK(json.find("\"name\":\"body.cam\",\"state\":\"fails\"") != std::string::npos);
+	CHECK(json.find("\"path\":\"cam.frame\",\"kind\":\"number\"") != std::string::npos);
+	CHECK(Robot::AwarenessText(a).find("body.cam") != std::string::npos);
 }

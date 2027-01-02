@@ -495,3 +495,40 @@ TEST_CASE("A_N does not take a tick in a behaviour: setpoints go out every tick"
 	}
 	CHECK(dispatched == ticks);
 }
+
+TEST_CASE("a paused task holds its A_W; C_T keeps its moment (spec 08 §3.1b)") {
+	Fixture f;
+	Task::TaskExecutor ex(f.library, f.sink);
+	SUBCASE("A_W goes on where it stopped") {
+		ex.Push(Test::OneTask(f.factory, "T: T_A op.1 1 0 C_1 C_2 A_1..3/ C_1: C_N/ C_2: C_N/ A_1: A_W 2/ A_2: A_L 1 1/ A_3: A_N/"));
+		f.Tick(ex);  // t = 0: the wait starts
+		f.Tick(ex);  // t = 0.5
+		ex.Pause(1.0);
+		CHECK(ex.Paused());
+		for (f.t = 1.0; f.t < 5.0;) CHECK(f.Tick(ex).events.empty());  // nothing happens while paused
+		ex.Resume(5.0);  // 4 s paused: the wait ends at 6.0 instead of 2.0
+		CHECK_FALSE(ex.Paused());
+		f.t = 5.5;
+		CHECK_FALSE(f.Tick(ex).dispatched);
+		f.t = 6.0;
+		CHECK_FALSE(f.Tick(ex).dispatched);  // the wait is done at 6.0, as A_W at 2.0 without a pause
+		auto r = f.Tick(ex);                 // t = 6.5: the next action
+		REQUIRE(r.dispatched);
+		CHECK(r.dispatched->entries[0].action.code == "A_L");
+	}
+	SUBCASE("C_T is a moment on the mission clock and does not move") {
+		f.library.PopulateFromFile((Test::ExamplesDir() / "behaviours" / "wait.mrsb").string(), f.factory);
+		ex.Push(Test::OneTask(f.factory, "T: T_A op.2 1 0 C_1 C_2 A_1/ C_1: C_T 3000/ C_2: C_N/ A_1: A_L 1 2/"));
+		f.Tick(ex);  // wait_until runs
+		ex.Pause(0.5);
+		ex.Resume(2.0);  // 1.5 s paused, yet op.2 starts at 3 s as written
+		bool early = false, started = false;
+		for (f.t = 2.0; f.t < 4.0 && !started;) {
+			const double now = f.t;
+			started = HasEvent(f.Tick(ex, 0.25), "op.2", TaskState::IN_PROGRESS);
+			if (started && now < 3.0) early = true;
+		}
+		CHECK(started);
+		CHECK_FALSE(early);
+	}
+}

@@ -129,10 +129,23 @@ namespace MRS {
 			virtual std::string Problem() const { return {}; }
 		};
 
+		// How much harm an actuator can do when its task is paused (spec 08 §3.1b). LOW: nothing, it simply
+		// gets no new commands (LEDs, displays, speakers, a latch that holds). HIGH: it moves things
+		// (motors, manipulators), so its class must say what a pause does.
+		enum class ActuatorRisk { LOW, HIGH };
+
 		// Edge: executes actions (spec 03 §8.2, spec 04 §4.2).
 		class Actuator : public DeviceNode {
 		public:
 			Actuator() : DeviceNode(NodeKind::Actuator) {}
+			// The class's risk, or HIGH when the parameter `risk` says `high`; a parameter cannot lower it.
+			ActuatorRisk Risk() const;
+			// The robot controller paused the task (RobotController::PauseTask) and resumed it. Nothing in the
+			// base class. A HIGH-risk class must override both and return true from HandlesPause, or the
+			// robot does not build (spec 08 §3.1b).
+			virtual void OnPause(double t) { (void)t; }
+			virtual void OnResume(double t) { (void)t; }
+			virtual bool HandlesPause() const { return false; }
 			virtual ActionStatus Apply(const Action& action, double t) = 0;
 			// Runs every control tick, after dispatch.
 			virtual void Update(double t) { (void)t; }
@@ -148,6 +161,9 @@ namespace MRS {
 			virtual void OnTimeout(double t) { Safe(t); }
 			// Parameter `default T`: gets `any` actions whose code several actuators accept.
 			bool IsDefault() const { return GetParams().Bool("default", false); }
+
+		protected:
+			virtual ActuatorRisk ClassRisk() const { return ActuatorRisk::LOW; }
 		};
 
 		// Edge: sends and receives messages (spec 06).

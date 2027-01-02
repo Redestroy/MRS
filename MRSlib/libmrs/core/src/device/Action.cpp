@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <functional>
+#include <mutex>
+#include <unordered_map>
 #include <limits>
 
 namespace MRS {
@@ -64,6 +67,9 @@ namespace MRS {
 				{"A_GMB", "GIMBAL", ArgLayout::F32X2},
 				{"A_REL", "RELEASE", ArgLayout::I64},
 				{"A_ZQ", "ZONE_QUEUE", ArgLayout::I64},
+				{"A_TXT", "TEXT", ArgLayout::TEXT},
+				{"A_SAY", "SAY", ArgLayout::TEXT_REF},
+				{"A_PLAY", "PLAY", ArgLayout::TEXT_REF},
 			};
 			return registry;
 		}
@@ -123,13 +129,102 @@ namespace MRS {
 			switch (layout) {
 			case ArgLayout::NONE: return 0;
 			case ArgLayout::I64:
-			case ArgLayout::F64: return 1;
+			case ArgLayout::F64:
+			case ArgLayout::TEXT:
+			case ArgLayout::TEXT_REF: return 1;
 			default: return 2;
 			}
 		}
 
 		bool IsIntegerLayout(ArgLayout layout) {
 			return layout == ArgLayout::I64 || layout == ArgLayout::I32X2 || layout == ArgLayout::U32X2;
+		}
+
+		bool IsTextLayout(ArgLayout layout) { return layout == ArgLayout::TEXT || layout == ArgLayout::TEXT_REF; }
+
+		namespace {
+			struct TextTable {
+				std::mutex mutex;
+				std::deque<std::string> texts;
+				std::unordered_map<std::string, std::uint32_t> index;
+				std::size_t bytes = 0;
+				TextTableLimits limits;
+			};
+			TextTable& Table() {
+				static TextTable table;
+				return table;
+			}
+			// The check in the high half of a handle: a hash of the text that is never 0, so that 0 is never
+			// a valid handle.
+			std::uint32_t Check(std::string_view text) {
+				std::uint32_t h = 2166136261u;  // FNV-1a
+				for (unsigned char c : text) h = (h ^ c) * 16777619u;
+				return h == 0 ? 1u : h;
+			}
+		}
+
+		std::optional<std::uint64_t> InternText(std::string_view text) {
+			TextTable& t = Table();
+			std::lock_guard<std::mutex> lock(t.mutex);
+			std::string key(text);
+			auto it = t.index.find(key);
+			std::uint32_t k;
+			if (it != t.index.end()) {
+				k = it->second;
+			} else {
+				if (t.texts.size() >= t.limits.texts || t.bytes + key.size() > t.limits.bytes) return std::nullopt;
+				k = static_cast<std::uint32_t>(t.texts.size());
+				t.bytes += key.size();
+				t.texts.push_back(key);
+				t.index.emplace(std::move(key), k);
+			}
+			return Join(Check(text), k);
+		}
+
+		std::optional<std::string> LookupText(std::uint64_t handle) {
+			TextTable& t = Table();
+			std::lock_guard<std::mutex> lock(t.mutex);
+			const std::uint32_t k = Low(handle);
+			if (k >= t.texts.size()) return std::nullopt;
+			const std::string& text = t.texts[k];
+			if (Check(text) != High(handle)) return std::nullopt;
+			return text;
+		}
+
+		void SetTextTableLimits(TextTableLimits limits) {
+			TextTable& t = Table();
+			std::lock_guard<std::mutex> lock(t.mutex);
+			t.limits = limits;
+		}
+
+		std::size_t TextTableSize() {
+			TextTable& t = Table();
+			std::lock_guard<std::mutex> lock(t.mutex);
+			return t.texts.size();
+		}
+
+		std::optional<std::uint64_t> PackText(ArgLayout layout, std::string_view text) {
+			if (layout == ArgLayout::TEXT_REF) return InternText(text);
+			if (layout != ArgLayout::TEXT || text.size() > kTextBytes) return std::nullopt;
+			std::uint64_t arg = 0;
+			for (std::size_t k = 0; k < kTextBytes; ++k) {
+				const auto c = k < text.size() ? static_cast<unsigned char>(text[k]) : 0u;
+				if (k < text.size() && c == 0) return std::nullopt;
+				arg = (arg << 8) | c;
+			}
+			return arg;
+		}
+
+		std::optional<std::string> UnpackText(ArgLayout layout, std::uint64_t arg) {
+			if (layout == ArgLayout::TEXT_REF) return LookupText(arg);
+			if (layout != ArgLayout::TEXT) return std::nullopt;
+			std::string out;
+			for (int k = 7; k >= 0; --k) {
+				const auto c = static_cast<char>((arg >> (8 * k)) & 0xFF);
+				if (c == 0) break;
+				out += c;
+			}
+			return out;
 		}
 
 		double Action::FirstHalfAsDouble() const { return BitsFloat(High(arg)); }

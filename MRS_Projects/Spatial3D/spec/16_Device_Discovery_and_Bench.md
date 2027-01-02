@@ -167,6 +167,36 @@ The ArduPilot platform of spec 14 becomes a provider joint, `autopilot.mavlink`,
 
 Implemented as `AutopilotJoint` (`autopilot.mavlink`, scan identity `ardupilot:autopilot`), with parameters `link` (the address of its link) and `link_type` (`TCP`, `UDP` or `UART`; default `TCP`). It runs the spec 14 engine on a manual clock, advanced by the joint's per-tick update. `HostPlatform` is the matching host for SITL: TCP, or UDP where the address `in:<port>` means listening, with a wall or manual clock. The root `ArduPilotPlatform` stays available, so `quad_ardupilot.mrsd` stays valid as written; `quad_ardupilot_host.mrsd` is the same robot with the autopilot as a joint.
 
+### 4.7 The Linux port scan (BB plan T2, 2027-01-02)
+
+`platforms/linux` (`mrs_linux`, option `MRS_BUILD_LINUX`, from the BB head node) reads what Linux says is connected, from files under `/sys`, `/proc` and the ALSA configuration only: USB devices with their functions (camera, microphone, speaker, serial, CAN, network, keyboard, mouse, storage, Bluetooth, hub), HDMI displays (DRM connectors, or NVIDIA's switch on a Jetson Nano) with the display's sound, and CSI cameras (the Jetson video input). It never opens a device and never reads a serial number. It is plain C++17, so it builds everywhere, and finds nothing where there is no `/sys`. A `root` folder put before `/sys` and `/proc` lets the tests scan a made-up computer; that needs a file system that takes `:` in names (USB interface folders are `1-3.2:1.0`), so those tests run on Linux and macOS, not Windows. A Windows port provider for simulations would be its own implementation (JB).
+
+`LinuxPortProvider` is the scan as a provider (§4.1), with port types `USB`, `HDMI` and `CSI` (§4.5):
+
+| PortInfo | Value |
+| --- | --- |
+| `address` | Linux's name for the port (`1-3.2`, `HDMI-A-1`, `csi-0`), followed by `/<function>` when the device has more than one function (`1-3.2/camera`, `1-3.2/microphone`) |
+| `identity` | `vendor:product` (USB ids) for USB; `hdmi:<monitor name>`; `csi:<sensor>`. Spaces become `-` |
+
+`Open` returns a `LinuxPort` for a part that is there at that moment: it does not talk to the device, it tells a driver where it is (`video0`, `hw:1,0`, `ttyUSB0`). The drivers that use these devices are separate and optional (BB plan T3): MRS keeps the higher abstraction, and a driver with heavy or platform-specific dependencies sits between the two.
+
+A board's connector list (`NAME TYPE STATUS ADDRESS...`, `STATUS` internal, external or unused; a USB 3 connector has two addresses) says where a device is plugged in: `BoardPortOf` gives the connector with the longest address that is the device's address or a hub above it. First-time setup can use that to write the port map (`.mrsp`, spec 04 §6.3). `mrs_ports [--root DIR] [--board ports.txt]` prints the scan.
+
+### 4.8 Optional media drivers (BB plan T3, 2027-01-02)
+
+JB: MRS keeps the higher abstraction; a driver whose dependencies are heavy or platform specific sits between MRS and the device, and MRS collects those drivers for reuse. `platforms/linux/media` (`mrs_media`, option `MRS_BUILD_MEDIA`, off by default, Linux only) is the first set, from the BB head node. Nothing is linked: each device runs behind a separate program found at run time, so a camera that hangs cannot stop the robot's loop, and a robot without the program builds and runs while the sensor says why it has no views (`Sensor::Problem`).
+
+| Registry key | What | Parameters |
+| --- | --- | --- |
+| `camera.gst` | V4L2 webcam that makes JPEG (MJPG) pictures itself, through `gst-launch-1.0`; emits `V_IMG` (format `jpeg`, spec 05 §6.1) | `width`, `height` (640 × 480), `rate` (5 a second), `open`, `device` (`video0`), `port`/`address` |
+| `microphone.arecord` | ALSA microphone through `arecord`, one channel, 16-bit; emits `V_AUD` (spec 05 §6.2) | `rate` (16000), `open`, `device` (`hw:0,0`), `port`/`address` |
+
+With `port` (for example `USB`) and `address` (`1-3.2/camera`) the node gets a port requirement, and the device comes from the `LinuxPort` it is given (§4.7). A device is closed until `Open()` or `open true`, since a camera takes memory, processor time and bandwidth and an open microphone keeps other programs from it. A device that fails is tried again after 2 s; a camera drops its first 2 s of pictures while it settles, and only the newest picture of a tick counts.
+
+Processors: `MediaStore` keeps the last seconds of `V_IMG` or `V_AUD` views with their shared payloads, for whoever asks later (world fields hold single values). `SpeechProcessor` writes `audio.level` (dB), `audio.speech`, `audio.speech_start` and `audio.speech_end`, telling speech from the room by loudness.
+
+Not yet ported from BB: RTSP network cameras, light and motion from pictures (needs a JPEG decoder, libjpeg-turbo), volume setting (`amixer`), and the display and speaker for `A_TXT`, `A_SAY` and `A_PLAY`. Later (JB): GPU (CUDA) frame routing, and better-quality transfer to storage or over comms.
+
 ## 5. Scoped node names
 
 JB decision 2. Names are action targets (spec 02 §5) and appear in task text, port maps and the self model.

@@ -145,7 +145,7 @@ The journal lets a robot resume its work after a battery swap or a restart (JB d
 | `J_T` | `num stamp`, `id pool_state`, `int iterator`, `T` | A task's pool or execution state changes. `T` is the full task with its current execution state in the state slot; `iterator` is its action iterator |
 | `J_K` | `num stamp`, `int n`, `n × tid` | The active-task stack changes; listed bottom to top |
 | `J_C` | `num stamp`, `tid task`, `id owner`, `num expiry` | A claim is made, renewed, lost or released (`expiry = 0` means released) |
-| `J_E` | `num stamp`, `id event` | Lifecycle events: `start`, `swap_land`, `restart`, `end`, and `recharge` / `recharged` around a recharge at a pad (spec 18 §3.5) |
+| `J_E` | `num stamp`, `id event` | Lifecycle events: `start`, `swap_land`, `restart`, `end`, `recharge` / `recharged` around a recharge at a pad (spec 18 §3.5), and `pause` / `resume` around a paused task (spec 08 §3.1b) |
 
 Rules:
 * Records are appended and flushed at once. A partly written last record (no final `/`) is ignored on reload.

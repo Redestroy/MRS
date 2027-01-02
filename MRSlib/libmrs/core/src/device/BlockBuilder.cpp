@@ -26,6 +26,10 @@ namespace MRS {
 		    : actuators_(std::move(actuators)), names_(std::move(tree_names)) {
 			if (names_.empty())
 				for (Actuator* a : actuators_) names_.push_back(a->Name());
+			// A pause must not leave a dangerous actuator doing what it did (spec 08 §3.1b).
+			for (Actuator* a : actuators_)
+				if (a->Risk() == ActuatorRisk::HIGH && !a->HandlesPause())
+					throw BuildError(a->Name() + " is a high-risk actuator, so its class must define OnPause and OnResume");
 			for (Actuator* a : actuators_)
 				for (const auto& c : a->Capabilities())
 					if (c.kind == CapabilityKind::Action) by_code_[c.code].push_back(a);
@@ -94,6 +98,14 @@ namespace MRS {
 
 		void ActuatorBlock::Update(double t) {
 			for (Actuator* a : actuators_) a->Update(t);
+		}
+
+		void ActuatorBlock::Pause(double t) {
+			for (Actuator* a : actuators_) a->OnPause(t);
+		}
+
+		void ActuatorBlock::Resume(double t) {
+			for (Actuator* a : actuators_) a->OnResume(t);
 		}
 
 		void ActuatorBlock::TaskWithdrawn(double t) {

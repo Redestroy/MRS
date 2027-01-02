@@ -67,6 +67,13 @@ namespace MRS {
 
 			TickResult Tick(Environment::Worldview& w, double t);
 
+			// Holds the stack (spec 08 §3.1b): Tick does nothing, not even take a new task, until Resume.
+			// Resume moves every time the frames measure from by the time paused, so A_W, C_W and the
+			// UNKNOWN and A_SY timeouts go on where they stopped; C_T keeps its moment on the mission clock.
+			void Pause(double t);
+			void Resume(double t);
+			bool Paused() const { return paused_since_.has_value(); }
+
 			bool Empty() const;
 			std::size_t Depth() const;
 			// The task (or behaviour) at the top of the stack, or nullptr.
@@ -92,6 +99,7 @@ namespace MRS {
 			std::function<int(const std::vector<std::string>&, double)> sync_;
 			std::function<void(std::int64_t, double)> zone_;
 			std::vector<std::unique_ptr<Frame>> stack_;
+			std::optional<double> paused_since_;
 		};
 	}
 }

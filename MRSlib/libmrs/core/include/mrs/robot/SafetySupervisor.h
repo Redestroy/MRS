@@ -42,9 +42,11 @@ namespace MRS {
 			long Changed() const { return changed_; }
 			const SafetyConfig& Config() const { return c_; }
 			void SetConfig(const SafetyConfig& c) { c_ = c; }
+			// The actuators of a rebuilt device tree (spec 08 §3.5).
+			void SetInner(Task::IActionSink& inner) { inner_ = &inner; }
 
 		private:
-			Task::IActionSink& inner_;
+			Task::IActionSink* inner_;
 			const Environment::Worldview& w_;
 			SafetyConfig c_;
 			long changed_ = 0;
