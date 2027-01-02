@@ -21,6 +21,7 @@ else()
 endif()
 option(MRS_BUILD_WEBOTS "Build the Webots platform (needs WEBOTS_HOME)" ${MRS_WEBOTS_DEFAULT})
 option(MRS_BUILD_ARDUPILOT "Build the ArduPilot platform (MAVLink, UDP; spec 14)" ${MRS_TOP_LEVEL})
+option(MRS_BUILD_LINUX "Build the Linux port scan (spec 16 §4.6; plain C++17, builds everywhere)" ${MRS_TOP_LEVEL})
 option(MRS_BUILD_CAPI "Build the C API (spec 16 §9)" ${MRS_TOP_LEVEL})
 option(MRS_BUILD_VIEWER "Build the MRS dot viewer (spec 17; fetches SFML)" OFF)
 # The tests, the tools and the viewer use the simulator and the track files.
@@ -56,6 +57,10 @@ endif()
 
 if(MRS_BUILD_ARDUPILOT)
 	add_subdirectory(platforms/ardupilot)
+endif()
+
+if(MRS_BUILD_LINUX)
+	add_subdirectory(platforms/linux)
 endif()
 
 if(MRS_BUILD_TOOLS)
