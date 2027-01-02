@@ -141,6 +141,17 @@ What stays: the worldview and its past, the journal, the behaviour library, the 
 
 `DeviceHistory()` lists every change of the robot's devices, oldest first, at most 512: `built` (with the node count), `added`, `removed`, `replaced` (same name, other class), `unavailable` and `available` (spec 04 §6.3), `fault` (a stuck sensor past `stuck_fault`) and `cleared` (`ClearSensorFaults`). `mrs_inspect` (spec 07) prints it.
 
+### 3.6 Awareness (BB plan T4, JB 2027-01-02)
+
+`Robot::Inspect(controller, t, options)` says what the robot is aware of, from the health report (spec 05 §7), the processor measurements (spec 05 §5.4) and the worldview with its past:
+
+- **sensors**: state `works`, `waits` (no view yet), `fails` (a problem, late, stuck or a fault) or `unused`, with their view codes, rate, the age of the newest view and a note;
+- **processors**: what they read and write, views processed, age of the last view, time per view and per tick;
+- **fields**: value, age, valid, stale, writer, and the last `past_seconds` (60) in `parts` (30) equal parts, oldest first: the newest number of each part, 0/1 for a flag, empty where there was none (limited by the history capacity, spec 05 §5.4);
+- **devices**: the device history (§3.5).
+
+`AwarenessText` writes a table for a terminal and `AwarenessJson` one JSON object (layout in `tools/awareness/README.md`). `mrs_inspect` runs a robot definition in the test simulator and writes either, once or every few seconds; `tools/awareness/viewer.html` shows a file of JSON lines in a browser, with a slider through the snapshots and a sparkline per field. Visualisers stay separate programs in `tools/`. Later (JB): a configurable world-model pipeline (processor inputs, outputs and chaining) with a small processor library.
+
 ## 4. Events
 
 Events are collected once per tick and handled in this order. Each fires on its edge, not on every tick.

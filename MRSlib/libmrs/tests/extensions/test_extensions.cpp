@@ -14,6 +14,7 @@
 #include "mrs/device/Robot.h"
 #include "mrs/protocol/Parser.h"
 #include "mrs/protocol/Writer.h"
+#include "mrs/robot/Awareness.h"
 #include "mrs/robot/RobotController.h"
 #include "mrs/task/TaskFactory.h"
 #include "mrs/world/ProcessorRegistry.h"
@@ -527,4 +528,48 @@ TEST_CASE("a controller moves to a rebuilt device tree while idle (spec 08 §3.5
 	CHECK(bot.controller->CurrentTask() == "op.2");
 	CHECK(bot.Runner().running != 0u);
 	old.reset();
+}
+
+TEST_CASE("the awareness of a robot: sensors, processors, fields, devices (spec 08 §3.6)") {
+	Bot bot;
+	bot.controller->World().SetHistoryCapacity(1000);
+	bot.controller->AddTasks(kTask);
+	bot.Run(3.0);
+	Robot::InspectOptions options;
+	options.past_seconds = 6.0;  // four parts of 1.5 s: the first two before the robot ran
+	options.parts = 4;
+	auto a = Robot::Inspect(*bot.controller, bot.t, options);
+	CHECK(a.task == "op.1");
+	REQUIRE(a.sensors.size() == 1);
+	CHECK(a.sensors[0].name == "body.cam");
+	CHECK(a.sensors[0].state == Robot::SensorLine::State::WORKS);
+	CHECK(a.sensors[0].views == std::vector<std::string>{"V_XCAM"});
+	const auto frames = std::find_if(a.processors.begin(), a.processors.end(), [](const auto& p) { return p.name == "TestFrames"; });
+	REQUIRE(frames != a.processors.end());
+	CHECK(frames->views >= 25u);
+	const auto field = std::find_if(a.fields.begin(), a.fields.end(), [](const auto& f) { return f.path == "cam.frame"; });
+	REQUIRE(field != a.fields.end());
+	CHECK(field->kind == Robot::FieldLine::Kind::NUMBER);
+	CHECK(field->writer == "TestFrames");
+	REQUIRE(field->past.size() == 4);
+	CHECK_FALSE(field->past[0]);  // before the robot ran
+	CHECK(field->past[3]);
+	const auto odd = std::find_if(a.fields.begin(), a.fields.end(), [](const auto& f) { return f.path == "cam.odd"; });
+	REQUIRE(odd != a.fields.end());
+	CHECK(odd->kind == Robot::FieldLine::Kind::FLAG);
+	CHECK(odd->past[3]);
+	REQUIRE_FALSE(a.devices.empty());
+	CHECK(a.devices.front().kind == Robot::DeviceChange::Kind::BUILT);
+
+	bot.Camera().silent = true;
+	bot.Run(5.0);
+	a = Robot::Inspect(*bot.controller, bot.t, options);
+	CHECK(a.sensors[0].state == Robot::SensorLine::State::FAILS);
+	CHECK(a.sensors[0].note == "no stream");
+
+	const std::string json = Robot::AwarenessJson(a);
+	CHECK(json.front() == '{');
+	CHECK(json.find("\"name\":\"body.cam\",\"state\":\"fails\"") != std::string::npos);
+	CHECK(json.find("\"path\":\"cam.frame\",\"kind\":\"number\"") != std::string::npos);
+	CHECK(Robot::AwarenessText(a).find("body.cam") != std::string::npos);
 }

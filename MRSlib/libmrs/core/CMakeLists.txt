@@ -45,6 +45,7 @@ add_library(mrs_core STATIC
 	src/robot/TaskJournal.cpp
 	src/robot/RobotController.cpp
 	src/robot/TaskSelector.cpp
+	src/robot/Awareness.cpp
 	src/comm/Messenger.cpp
 )
 target_include_directories(mrs_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
