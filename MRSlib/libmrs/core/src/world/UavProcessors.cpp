@@ -611,9 +611,12 @@ namespace MRS {
 			}
 		}
 
-		WorldModel WorldModel::ForViews(const std::set<std::string>& views, const UavWorldviewConfig& config) {
+		WorldModel WorldModel::ForViews(const std::set<std::string>& views, const UavWorldviewConfig& config,
+		                                const ProcessorRegistry* extra) {
 			WorldModel m;
 			for (auto& p : MakeUavProcessors(config)) m.chain.Add(std::move(p));
+			if (extra)
+				for (auto& p : extra->Make()) m.chain.Add(std::move(p));
 			m.chain.Prune(views);
 			m.chain.Build();
 			SetUavSourceOrders(m.world);

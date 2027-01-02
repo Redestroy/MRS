@@ -210,6 +210,15 @@ A processor is in the robot's chain when at least one of its subscriptions is pr
 
 * Every scalar field and component keeps a `TimeSeries` (§1) with `Latest()`, `At(t)` (linear interpolation between samples, nothing outside them) and `Window(t0, t1)`. A sample older than the newest is ignored; one with the same stamp replaces it.
 * `SemanticObject` is something in the world: `id`, `class` (`self`, `peer`, `target`, `obstacle`, `detection`), ENU position and velocity, last-seen stamp, source and confidence. Peers and detections are kept both as fields (for conditions) and as objects (for allocators and logs).
+* Every true/false and id field keeps its **changes** (`Worldview::Changes`): the stamp and the new value of each write whose value differs from the last one, and a change without a value when the field becomes invalid or is erased. At most the history capacity are kept, as for time series. (2027-01-02)
+
+### 5.5 Processors of a program (2027-01-02)
+
+A program adds processors of its own to every robot it builds with a `ProcessorRegistry`: it registers a factory once, and each `RobotController` whose `ControllerConfig::processors` points to the registry gets new instances, added to the UAV chain before it is pruned (spec 04 §7). The registry's `Catalog()` is the default catalog plus these processors; give it to `BuildOptions::catalog`, so that the self model knows the fields they write. A name that the default catalog or an earlier entry has is a `BuildError`.
+
+### 5.6 Measurements and taps (2027-01-02)
+
+The chain keeps for each processor the number of views it processed, the mission time of the last one, and the wall time per view and per `Tick` as moving averages (weight 0.1 for the newest). `SetTiming(false)` leaves out the wall times. A **tap** (`AddTap(codes, f)`) is called with each view of those codes, or of every code, before any processor gets it; taps change nothing.
 
 ## 6. Views
 
@@ -244,3 +253,16 @@ Every view code starts with the slot `num stamp` (mission time of the informatio
 * `V_PEER`: TRUE when the worldview holds fresh state for that robot id. The other slots are ignored.
 
 Other view codes in a `C_V` condition are a parse error in version 0.1; use `C_P3`, `C_H` or `C_m` instead.
+
+`Environment::ViewTable()` holds this table as data: the names of `View::values` in order, and what `View::text` and `View::label` hold.
+
+## 7. Sensor health (2027-01-02)
+
+The robot controller judges each sensor node by its views, per view code (`RobotController::SensorReport`, `SensorHealth`):
+
+* **Rate:** views a second, once at least 8 gaps are known and three of four are within 3 times the median gap.
+* **Late:** the views came regularly and none came for 5 median gaps, but at least 3 s. A sensor that gives views only when something happens is never late. **Late is reported and never becomes a fault**, because for some sensors a pause is normal (JB, 2027-01-02).
+* **Stuck:** for at least 5 s every view had the same values and text. Only codes listed in `SensorHealthConfig::stuck_codes` are judged, none by default, because many sensors rightly repeat a value (a battery at rest, a GNSS on the ground). A program lists codes whose views always change, such as pictures or sound. A late sensor is not stuck.
+* **Stuck becomes a fault** after a longer timeout, `stuck_fault` (30 s by default) from when it was found stuck, so that the robot can recover first (JB, 2027-01-02). The controller then raises `FAULT` (spec 08 §4) with the node name, takes the view codes that only faulty sensors give out of its capability profile, with the fields that need them, and dumps the running task if it no longer passes the static checks: it fails with `IMPOSSIBLE`, as a task that comes up and cannot be done. Later such tasks fail when they come up.
+* The fault is lifted by a rescan that finds the sensor again: a new tree starts without faults, and `ClearSensorFaults()` restores the profile when a program rescans without a new tree.
+* A sensor class may say more of itself with `Sensor::Unused()` (why it rightly gives no views) and `Sensor::Problem()` (why it does not work); the report carries both.

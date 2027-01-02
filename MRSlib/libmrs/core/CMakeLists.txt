@@ -1,3 +1,5 @@
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/MrsWarnings.cmake)
+
 add_library(mrs_core STATIC
 	src/protocol/Record.cpp
 	src/protocol/Parser.cpp
@@ -24,6 +26,8 @@ add_library(mrs_core STATIC
 	src/world/ProcessorCatalog.cpp
 	src/world/View.cpp
 	src/world/Processor.cpp
+	src/world/ProcessorRegistry.cpp
+	src/world/SensorHealth.cpp
 	src/world/UavProcessors.cpp
 	src/world/TotemProcessor.cpp
 	src/world/Neighbours.cpp
@@ -41,5 +45,9 @@ add_library(mrs_core STATIC
 	src/robot/RobotController.cpp
 	src/comm/Messenger.cpp
 )
-target_include_directories(mrs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(mrs_core PRIVATE mrs_warnings)
+target_include_directories(mrs_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
+target_compile_features(mrs_core PUBLIC cxx_std_17)
+target_link_libraries(mrs_core PRIVATE $<BUILD_INTERFACE:mrs_warnings>)
+add_library(mrs::core ALIAS mrs_core)
+set_target_properties(mrs_core PROPERTIES EXPORT_NAME core)
+target_compile_options(mrs_core PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)  # the headers are UTF-8

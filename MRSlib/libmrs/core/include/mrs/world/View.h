@@ -17,6 +17,19 @@ namespace MRS {
 			std::string label = {};      // V_LMK: the totem id, "_" when the sensor cannot tell (spec 19 §6.1)
 		};
 
+		// What the parts of a view of one code mean: the names of View::values in order, and what
+		// View::text and View::label hold (empty: nothing). The table of spec 05 §6, as data.
+		struct ViewInfo {
+			const char* code;
+			std::vector<std::string> values;
+			std::string text;
+			std::string label;
+		};
+		// Every view code of version 0.1, in the order of spec 05 §6.
+		const std::vector<ViewInfo>& ViewTable();
+		// Null for a code that is not in the table.
+		const ViewInfo* FindView(const std::string& code);
+
 		// The V record of a view, and back (spec 05 §6). FromRecord returns nullopt for a record that is not a view.
 		Protocol::Record ToRecord(const View& view);
 		std::optional<View> ViewFromRecord(const Protocol::Record& rec);

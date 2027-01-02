@@ -29,6 +29,32 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
+  # libmrs used by another project (spec 07 §6): installed and found with find_package, and added
+  # with add_subdirectory, as the BB head node does.
+  consumer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and install the libraries
+        run: |
+          cmake -S MRSlib/libmrs -B build -DMRS_BUILD_TESTS=OFF -DMRS_BUILD_TOOLS=OFF -DMRS_BUILD_SIM=OFF -DMRS_BUILD_CAPI=OFF -DMRS_BUILD_ARDUPILOT=OFF -DMRS_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel
+          cmake --install build --config Release --prefix prefix
+      - name: find_package(mrs)
+        run: |
+          cmake -S MRSlib/libmrs/tests/consumer -B installed -DCMAKE_PREFIX_PATH=${{ github.workspace }}/prefix -DCMAKE_BUILD_TYPE=Release
+          cmake --build installed --config Release --parallel
+          ctest --test-dir installed -C Release --output-on-failure
+      - name: add_subdirectory
+        run: |
+          cmake -S MRSlib/libmrs/tests/consumer -B embedded -DMRS_SOURCE=${{ github.workspace }}/MRSlib/libmrs -DCMAKE_BUILD_TYPE=Release
+          cmake --build embedded --config Release --parallel
+          ctest --test-dir embedded -C Release --output-on-failure
+
   # The MRS dot viewer (spec 17 §4): fetches SFML, so it is a job of its own.
   viewer:
     strategy:

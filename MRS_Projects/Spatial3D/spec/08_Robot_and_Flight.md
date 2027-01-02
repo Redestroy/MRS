@@ -117,7 +117,7 @@ Events are collected once per tick and handled in this order. Each fires on its 
 
 | Event | When | Handling |
 |---|---|---|
-| `FAULT` | a node is unavailable at the first tick, or the `fcu` enters failsafe | A flight-critical fault (any of `m_fl`…`m_rr`, `fcu`, or `pose.enu` not provided) at the first tick: take no tasks. Failsafe in the air: block new tasks and push `emergency_land`; after landing, stop. Other faults: tasks that do not pass the static checks fail with `IMPOSSIBLE` when they come up |
+| `FAULT` | a node is unavailable at the first tick, the `fcu` enters failsafe, or a sensor has been stuck for longer than `stuck_fault` (spec 05 §7) | A flight-critical fault (any of `m_fl`…`m_rr`, `fcu`, or `pose.enu` not provided) at the first tick: take no tasks. Failsafe in the air: block new tasks and push `emergency_land`; after landing, stop. Other faults: tasks that do not pass the static checks fail with `IMPOSSIBLE` when they come up; a stuck sensor also dumps the running task that needs its fields |
 | `BATTERY_CRITICAL` | `battery.critical` becomes TRUE | Block new tasks; push `emergency_land` unless already landing (no return home). After landing, or at once when on the ground: journal `swap_land` and stop |
 | `BATTERY_LOW` | `battery.low` becomes TRUE | Block new tasks. If the energy for the rest of the current task plus the way home plus the reserve is available (§6), let it finish; then, or at once otherwise, push `land` and `return_home` (so the robot flies home, then lands). After landing at home: journal `swap_land` and stop |
 | `GEOFENCE` | `geofence.inside` becomes FALSE while airborne | Push `land` and `return_home` |

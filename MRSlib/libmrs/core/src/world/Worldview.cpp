@@ -19,9 +19,28 @@ namespace MRS {
 		}
 		void Worldview::SetBool(const std::string& path, bool value, double stamp, const std::string& source) {
 			fields_[path] = {value, stamp, true, source};
+			NoteChange(path, stamp, FieldValue(value));
 		}
 		void Worldview::SetId(const std::string& path, const std::string& value, double stamp, const std::string& source) {
 			fields_[path] = {value, stamp, true, source};
+			NoteChange(path, stamp, FieldValue(value));
+		}
+
+		void Worldview::NoteChange(const std::string& path, double stamp, const std::optional<FieldValue>& value) {
+			auto it = changes_.find(path);
+			if (it == changes_.end()) {
+				if (!value) return;  // only paths that held a true/false or id value have changes
+				it = changes_.emplace(path, std::deque<FieldChange>{}).first;
+			}
+			auto& changes = it->second;
+			if (!changes.empty() && changes.back().value == value) return;
+			changes.push_back({stamp, value});
+			while (changes.size() > std::max<std::size_t>(history_capacity_, 1)) changes.pop_front();
+		}
+
+		const std::deque<FieldChange>* Worldview::Changes(const std::string& path) const {
+			auto it = changes_.find(path);
+			return it == changes_.end() ? nullptr : &it->second;
 		}
 
 		void Worldview::SetVec3(const std::string& path, double x, double y, double z, double stamp, const std::string& source) {
@@ -148,9 +167,14 @@ namespace MRS {
 			drop(path);
 			for (const char* c : {".x", ".y", ".z"}) drop(path + c);
 			if (!any) fields_[path] = {0.0, stamp, false, {}};
+			NoteChange(path, stamp, std::nullopt);
 		}
 
-		void Worldview::Erase(const std::string& path) { fields_.erase(path); }
+		void Worldview::Erase(const std::string& path) {
+			const auto it = fields_.find(path);
+			NoteChange(path, it == fields_.end() ? 0.0 : it->second.stamp, std::nullopt);
+			fields_.erase(path);
+		}
 
 		void Worldview::SetMaxAge(const std::string& path, double max_age) { max_age_[path] = max_age; }
 
@@ -219,8 +243,13 @@ namespace MRS {
 		}
 
 		void Worldview::Restore(const std::string& path, const std::optional<WorldFieldEntry>& entry) {
-			if (entry) fields_[path] = *entry;
-			else fields_.erase(path);
+			if (entry) {
+				fields_[path] = *entry;
+				if (!std::holds_alternative<double>(entry->value))
+					NoteChange(path, entry->stamp, entry->valid ? std::optional<FieldValue>(entry->value) : std::nullopt);
+			} else {
+				Erase(path);
+			}
 		}
 
 		std::vector<std::string> Worldview::PathsWithPrefix(const std::string& prefix) const {

@@ -15,6 +15,8 @@ namespace MRS {
 			void Add(DeviceNode* node) { sources_.push_back(node); }
 			// Every new view at time t, in tree order.
 			std::vector<View> Sample(double t) const;
+			// The same, with the node each view came from beside it in `from`.
+			std::vector<View> Sample(double t, std::vector<const DeviceNode*>& from) const;
 			const std::vector<DeviceNode*>& Sources() const { return sources_; }
 
 		private:
@@ -32,6 +34,8 @@ namespace MRS {
 			Device::ActionStatus Dispatch(const ActionMap& action, double t) override;
 			// Control step of every actuator, after dispatch.
 			void Update(double t);
+			// Tells every actuator that the running task was taken back.
+			void TaskWithdrawn(double t);
 
 			// The actuator an entry goes to, or null when it has no route.
 			Actuator* Route(const ActionMapEntry& entry) const;

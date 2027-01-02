@@ -8,6 +8,7 @@
 #include "mrs/protocol/Record.h"
 #include "mrs/world/Neighbours.h"
 #include "mrs/world/Processor.h"
+#include "mrs/world/ProcessorRegistry.h"
 #include "mrs/world/Totems.h"
 
 namespace MRS {
@@ -50,8 +51,10 @@ namespace MRS {
 		// Worldview, chain and clock of one robot.
 		class WorldModel {
 		public:
-			// The UAV chain, pruned to what a robot producing `views` can use.
-			static WorldModel ForViews(const std::set<std::string>& views, const UavWorldviewConfig& config = {});
+			// The UAV chain and the processors of `extra` (spec 05 §5.5), pruned to what a robot producing
+			// `views` can use.
+			static WorldModel ForViews(const std::set<std::string>& views, const UavWorldviewConfig& config = {},
+			                           const ProcessorRegistry* extra = nullptr);
 
 			// One update at mission time t; views come from the sensor block.
 			void Update(const std::vector<View>& views, double t);

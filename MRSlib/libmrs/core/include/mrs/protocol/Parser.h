@@ -31,5 +31,8 @@ namespace MRS {
 		};
 
 		ParseResult Parse(std::string_view text);
+
+		// A code that version 0.1 reserves and never accepts (spec 01 §3, spec 02 §4.5).
+		bool IsReservedCode(std::string_view code);
 	}
 }

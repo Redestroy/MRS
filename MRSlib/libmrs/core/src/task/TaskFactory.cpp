@@ -120,6 +120,15 @@ namespace MRS {
 			}
 			const auto info = Device::FindAction(a.code);
 			if (!info) throw TaskLoadError("unsupported action " + a.code);
+			if (info->text) {
+				// An extension with a text (spec 02 §4.6): the program resolves it, or has put a number in its place.
+				if (f.size() != 1) throw TaskLoadError(a.code + " takes one text");
+				std::optional<std::int64_t> value;
+				if (f[0].type == Protocol::FieldType::Int) value = f[0].i;
+				else value = Device::ResolveActionText(a.code, f[0].s);
+				if (!value) throw TaskLoadError(a.code + ": \"" + f[0].s + "\" was refused");
+				return TaskAction::Leaf(Device::Action{a.code, static_cast<std::uint64_t>(*value)});
+			}
 			std::optional<std::uint64_t> arg;
 			if (Device::IsIntegerLayout(info->layout)) {
 				std::vector<std::int64_t> v;

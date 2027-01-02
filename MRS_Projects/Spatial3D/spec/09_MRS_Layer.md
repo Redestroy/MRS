@@ -107,7 +107,7 @@ Every tick, `RtaAllocator::Select` takes the eligible task of highest priority.
 5. Handle the controller's task and robot events (§5.2).
 6. Send `M_PROFILE` and `M_STATE` when due.
 
-`RobotController::CancelTask(id)` removes a list task from the list or from the executor's stack (`TaskExecutor::Withdraw`, which also clears `target.*`), without a task event, and journals it as `AVAILABLE`. It refuses while a safety behaviour (a return home or a landing) runs above the task, so the layer tries again at the next tick. With an MRS layer, the controller does not journal `J_E end` when its list runs empty.
+`RobotController::CancelTask(id)` removes a list task from the list or from the executor's stack (`TaskExecutor::Withdraw`, which also clears `target.*`), without a task event, and journals it as `AVAILABLE`. When the task was running, every actuator hears it at once through `Actuator::OnTaskWithdrawn` (nothing in the base class, so the flight control unit keeps its setpoint), so that a new task with the same id cannot meet what the old one started (2027-01-02). It refuses while a safety behaviour (a return home or a landing) runs above the task, so the layer tries again at the next tick. With an MRS layer, the controller does not journal `J_E end` when its list runs empty.
 
 ### 5.1 Incoming
 

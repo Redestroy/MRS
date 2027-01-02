@@ -7,10 +7,17 @@
 namespace MRS {
 	namespace Device {
 		std::vector<View> SensorBlock::Sample(double t) const {
+			std::vector<const DeviceNode*> from;
+			return Sample(t, from);
+		}
+
+		std::vector<View> SensorBlock::Sample(double t, std::vector<const DeviceNode*>& from) const {
 			std::vector<View> out;
+			from.clear();
 			for (DeviceNode* node : sources_) {
 				if (auto* sensor = dynamic_cast<Sensor*>(node)) sensor->Sample(t, out);
 				else if (auto* storage = dynamic_cast<StorageDevice*>(node)) storage->Sample(t, out);
+				from.resize(out.size(), node);
 			}
 			return out;
 		}
@@ -87,6 +94,10 @@ namespace MRS {
 
 		void ActuatorBlock::Update(double t) {
 			for (Actuator* a : actuators_) a->Update(t);
+		}
+
+		void ActuatorBlock::TaskWithdrawn(double t) {
+			for (Actuator* a : actuators_) a->OnTaskWithdrawn(t);
 		}
 
 		bool CommBlock::Send(const std::string& message, const std::string& recipient) {

@@ -22,6 +22,10 @@ Status: **WP1** (core repair). It contains the protocol layer, the task core and
 | `tests/task/` | WP1: task strings run tick by tick against a scripted worldview and a toy UAV |
 | `tests/protocol/` | The WP0 suite of spec 07 §5: round trip against `spec/examples/canonical/`, one file per error class in `spec/examples/invalid/`, action packing vectors, and parser rule tests |
 
+## Using libmrs in another project
+
+Install it (`cmake --install build --prefix P`, then `find_package(mrs)` and `mrs::core`, `mrs::algorithms`), or add it with `add_subdirectory(MRSlib/libmrs)`, which then builds only the libraries. See spec 07 §6 and `tests/consumer/`. A program can add action codes (spec 02 §4.6) and processors (spec 05 §5.5) of its own, and read sensor health (spec 05 §7).
+
 ## MRS dot viewer
 
 `mrs_dot_viewer` (spec 17) replays a track file in 3D with the tasks of the given task files: robots as balls with fading trails, tasks as flagged balls with their condition volume, a slider with play and pause. The Webots issuer writes the track (`worlds/mavic_team_track.csv`), and so does `mrs_experiment run ... --track FILE` for one QuadSim run. The viewer is off by default because it fetches SFML:

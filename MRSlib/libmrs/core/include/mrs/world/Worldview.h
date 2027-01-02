@@ -1,6 +1,7 @@
 #pragma once
 // The worldview (spec 05): named, typed, time-stamped fields with freshness, time series,
 // source selection for offered fields, semantic objects and the geo reference.
+#include <deque>
 #include <limits>
 #include <map>
 #include <optional>
@@ -38,6 +39,12 @@ namespace MRS {
 				if (head == s) return true;
 			return false;
 		}
+
+		// A change of a true/false or id field (spec 05 §5.4). No value: the field became invalid or missing.
+		struct FieldChange {
+			double stamp = 0.0;
+			std::optional<FieldValue> value;
+		};
 
 		// Something in the world (spec 05 §5.4).
 		struct SemanticObject {
@@ -103,6 +110,11 @@ namespace MRS {
 
 			// Time series of a scalar path or component; null if it was never written.
 			const TimeSeries* History(const std::string& path) const;
+			// The changes of a true/false or id path, oldest first; null if it was never written. Only
+			// a write with another value than the last one counts, and at most the history capacity are
+			// kept (spec 05 §5.4).
+			const std::deque<FieldChange>* Changes(const std::string& path) const;
+			// For new paths, of both kinds of history.
 			void SetHistoryCapacity(std::size_t capacity) { history_capacity_ = capacity; }
 
 			// Semantic objects (spec 05 §5.4).
@@ -135,7 +147,10 @@ namespace MRS {
 
 			std::map<std::string, WorldFieldEntry> fields_;
 			std::map<std::string, double> max_age_;
+			void NoteChange(const std::string& path, double stamp, const std::optional<FieldValue>& value);
+
 			std::map<std::string, TimeSeries> history_;
+			std::map<std::string, std::deque<FieldChange>> changes_;
 			std::size_t history_capacity_ = 256;
 			std::map<std::string, std::map<std::string, Candidate>> offers_;
 			std::map<std::string, std::vector<std::string>> source_order_;

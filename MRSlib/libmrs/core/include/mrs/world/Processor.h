@@ -1,6 +1,10 @@
 #pragma once
 // View processors and their chain (spec 05 §5).
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -49,6 +53,18 @@ namespace MRS {
 			std::vector<std::pair<std::string, IViewProcessor*>> routes_;
 		};
 
+		// What a chain measured of one processor (spec 05 §5.6). Seconds are wall time, as moving
+		// averages that weigh the newest call 0.1.
+		struct ProcessorStats {
+			std::uint64_t views = 0;                 // views it processed
+			std::optional<double> last_view;         // mission time of the last one
+			std::optional<double> process_seconds;   // per view
+			std::optional<double> tick_seconds;      // per Tick
+		};
+
+		// Called with every view of a worldview update, before any processor gets it, and the update's time.
+		using ViewTap = std::function<void(const View&, double t)>;
+
 		class ProcessorChain {
 		public:
 			ProcessorChain() = default;
@@ -75,10 +91,30 @@ namespace MRS {
 
 			std::vector<const IViewProcessor*> Processors() const;
 
+			// Measurements of a processor of the chain; null for a name it does not have. Timing is on by
+			// default; without it only the counts and the times of the last views are kept.
+			const ProcessorStats* Stats(const std::string& name) const;
+			void SetTiming(bool on) { timing_ = on; }
+
+			// Adds a tap for views of these codes, or of every code when `codes` is empty. Returns its id.
+			std::size_t AddTap(std::vector<std::string> codes, ViewTap tap);
+			bool RemoveTap(std::size_t id);
+
 		private:
+			struct Tap {
+				std::size_t id;
+				std::vector<std::string> codes;
+				ViewTap call;
+			};
+
 			std::vector<std::unique_ptr<IViewProcessor>> processors_;
 			std::vector<IViewProcessor*> order_;
-			ViewRouter router_;
+			std::vector<ProcessorStats*> order_stats_;  // beside order_
+			std::vector<std::pair<std::string, std::size_t>> routes_;  // view code -> index in order_
+			std::map<std::string, ProcessorStats> stats_;
+			std::vector<Tap> taps_;
+			std::size_t next_tap_ = 1;
+			bool timing_ = true;
 			bool built_ = false;
 		};
 	}
