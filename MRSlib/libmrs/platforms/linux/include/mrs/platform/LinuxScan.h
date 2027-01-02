@@ -1,5 +1,5 @@
 #pragma once
-// What Linux says is connected (spec 16 §4.6, BB plan T2): USB devices, HDMI displays, CSI cameras and
+// What Linux says is connected (spec 16 §4.7, BB plan T2): USB devices, HDMI displays, CSI cameras and
 // their sound and serial functions. Only reads files under /sys, /proc and the ALSA configuration; never
 // opens a device. From the BB head node (github.com/Redestroy/BB, devices/Scan.cpp, MIT).
 //

@@ -1,4 +1,4 @@
-// The Linux port scan (spec 16 §4.6, BB plan T2) on a made-up /sys and /proc.
+// The Linux port scan (spec 16 §4.7, BB plan T2) on a made-up /sys and /proc.
 #include <filesystem>
 #include <fstream>
 #include <random>

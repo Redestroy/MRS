@@ -1,4 +1,4 @@
-// mrs_ports: what Linux says is connected (spec 16 §4.6), as the Linux port provider reports it.
+// mrs_ports: what Linux says is connected (spec 16 §4.7), as the Linux port provider reports it.
 //   mrs_ports [--root DIR] [--board ports.txt]
 #include <fstream>
 #include <iostream>
