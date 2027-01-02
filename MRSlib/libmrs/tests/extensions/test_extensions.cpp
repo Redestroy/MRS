@@ -1,6 +1,7 @@
 // What a program that embeds libmrs adds to it (spec 02 §4.6, spec 05 §5.4, §5.5-§7): extension actions,
 // processors of its own, processor measurements and view taps, the past of true/false and id fields, the
 // view table and sensor health. Written for the BB head node, which needs all of them.
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
